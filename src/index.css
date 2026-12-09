@@ -33,7 +33,8 @@ body, .window, button, input, textarea, select, option, label, legend, table, .t
 .title-bar-text { font-weight: bold; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .title-bar { gap: 4px; }
 .title-bar-controls { flex-shrink: 0; }
-.title-bar-controls button[aria-label] { pointer-events: none; }
+/* Decorative min/max buttons; Close buttons work. */
+.title-bar-controls button[aria-label]:not([aria-label="Close"]) { pointer-events: none; }
 .status-bar-field { font-size: 12px; }
 
 :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }

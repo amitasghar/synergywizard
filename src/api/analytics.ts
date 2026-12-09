@@ -5,7 +5,7 @@ const CONSENT_KEY = "sw.consent";
 
 type GA4Event = "search" | "filter_use" | "result_expand" | "example_click" | "share_url_copy" | "outbound_click" | "consent_choice"
   | "list_add" | "list_remove" | "list_share" | "list_open_shared" | "list_add_shared" | "whats_new_open" | "easter_egg" | "search_clear"
-  | "boss_open" | "boss_hint" | "boss_pick" | "boss_fight" | "boss_share";
+  | "boss_open" | "boss_close" | "boss_hint" | "boss_pick" | "boss_fight" | "boss_share";
 type Gtag = (...args: unknown[]) => void;
 type GaWindow = Window & { dataLayer?: unknown[]; gtag?: Gtag };
 

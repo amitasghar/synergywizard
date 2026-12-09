@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { track } from "../api/analytics.ts";
 import type { Entity } from "../data/types.ts";
 import { BossSprite } from "./BossSprite.tsx";
+import { isMuted, play, setMuted } from "./sfx.ts";
 import { bestTime, dayNumber, fight, formatTime, LOADOUT, shareText, TRAITS, type Boss, type Fight, type Trait } from "./boss.ts";
 
 const KEY = "sw.boss";
@@ -52,6 +53,7 @@ export function DailyBoss({ boss, picks, pool, onRemove, onClear, onHint, onClos
   const [phase, setPhase] = useState<"pick" | "fighting" | "done">("pick");
   const [stored, setStored] = useState(loadResults);
   const [copied, setCopied] = useState(false);
+  const [muted, setMutedState] = useState(isMuted);
   const par = useMemo(() => bestTime(boss, pool), [boss, pool]);
   const first = boss.name.split(" ")[0];
   const mine = stored[boss.day];
@@ -72,10 +74,18 @@ export function DailyBoss({ boss, picks, pool, onRemove, onClear, onHint, onClos
     setPhase("fighting");
     setCopied(false);
     const step = FIGHT_MS / (f.log.length + 1);
-    timers.current = f.log.map((_, i) => window.setTimeout(() => setShown(i + 1), step * (i + 1)));
+    play("start");
+    timers.current = f.log.map((_, i) =>
+      window.setTimeout(() => {
+        setShown(i + 1);
+        play(f.log[i].good ? (i % 2 ? "hit1" : "hit2") : "hit3", 0.4);
+      }, step * (i + 1)),
+    );
     timers.current.push(
       window.setTimeout(() => {
         setPhase("done");
+        play(f.won ? "bossdie" : "youdie");
+        if (f.crown) timers.current.push(window.setTimeout(() => play("crown"), 1400));
         const isOfficial = official && !(String(boss.day) in loadResults());
         if (isOfficial) saveResult(boss.day, f, boss);
         setStored(loadResults());
@@ -117,7 +127,7 @@ export function DailyBoss({ boss, picks, pool, onRemove, onClear, onHint, onClos
         <div className="flex flex-wrap gap-4 items-start">
           <div className="flex flex-col items-center gap-1 mx-auto sm:mx-0">
             <div className={`boss-arena${phase === "fighting" ? " boss-hit" : ""}${phase === "done" && result?.won ? " boss-dead" : ""}`}>
-              <BossSprite seed={boss.seed} element={boss.immune} className="boss-sprite" />
+              <BossSprite boss={boss} className="boss-sprite" />
             </div>
             <div className="boss-hp" role="meter" aria-label="Boss health" aria-valuenow={Math.round(hpLeft)} aria-valuemin={0} aria-valuemax={100}>
               <div style={{ width: `${hpLeft}%` }} />
@@ -183,6 +193,16 @@ export function DailyBoss({ boss, picks, pool, onRemove, onClear, onHint, onClos
               Today's result: {mine.won ? `killed in ${formatTime(mine.time)}${mine.crown ? " 👑" : ""}` : `died, boss at ${mine.bossLeft}%`}. Later fights are practice.
             </span>
           )}
+          <button
+            type="button"
+            className="ext-btn ml-auto"
+            aria-pressed={muted}
+            onClick={() => { setMuted(!muted); setMutedState(!muted); }}
+            title={muted ? "Sound off" : "Sound on"}
+          >
+            {muted ? "🔇 Sound off" : "🔊 Sound on"}
+          </button>
+          <button type="button" className="ext-btn" onClick={onClose}>✕ Close game</button>
         </div>
 
         {result && phase !== "pick" && (

@@ -17,8 +17,10 @@ import { readSharedList, useSaved } from "./saved/saved.ts";
 import { WhatsNew } from "./ui/WhatsNew.tsx";
 import { HotpantsDancer } from "./ui/HotpantsDancer.tsx";
 import { LATEST_NEWS } from "./data/whatsnew.ts";
+import type { Entity } from "./data/types.ts";
 import { bossFor, canFight, dayNumber, LOADOUT, notes as bossNotes } from "./boss/boss.ts";
 import { DailyBoss, playedToday } from "./boss/DailyBoss.tsx";
+import { play as playSfx } from "./boss/sfx.ts";
 
 /** ?boss=N opens that day's boss (never a future one). */
 function readBossDay(): number | null {
@@ -76,24 +78,36 @@ export default function App(): React.ReactElement {
   const debounced = useDebouncedValue(query, 300);
   const searchRef = useRef<HTMLInputElement>(null);
   const [bossDay, setBossDay] = useState<number | null>(readBossDay);
+  // The boss's 🔎 shortcuts change the search; closing the boss puts the search from before it opened back.
+  const beforeBoss = useRef<{ query: string; filters: Filters } | null>(bossDay ? { query: initial.query, filters: initial.filters } : null);
   const [picks, setPicks] = useState<string[]>([]);
   const [bossNew, setBossNew] = useState(() => !playedToday());
   const boss = useMemo(() => (bossDay ? bossFor(bossDay) : null), [bossDay]);
 
   function openBoss(source: string): void {
     track("boss_open", { source });
+    if (!bossDay) beforeBoss.current = { query, filters };
     setBossDay(dayNumber());
     setBossNew(false);
     setNewsOpen(false);
     window.setTimeout(() => document.getElementById("daily-boss")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
   function togglePick(id: string): void {
-    setPicks((cur) => {
-      if (cur.includes(id)) return cur.filter((x) => x !== id);
-      if (cur.length >= LOADOUT) return cur;
-      track("boss_pick", { id });
-      return [...cur, id];
-    });
+    if (picks.includes(id)) return setPicks(picks.filter((x) => x !== id));
+    if (picks.length >= LOADOUT) return;
+    track("boss_pick", { id });
+    playSfx("pick", 0.4);
+    setPicks([...picks, id]);
+  }
+  function closeBoss(): void {
+    track("boss_close", { picks: picks.length });
+    setBossDay(null);
+    setPicks([]);
+    if (beforeBoss.current) {
+      setQuery(beforeBoss.current.query);
+      setFilters(beforeBoss.current.filters);
+      beforeBoss.current = null;
+    }
   }
   function bossHint(h: { label: string; query?: string; effect?: string; damage?: string }): void {
     track("boss_hint", { hint: h.label });
@@ -159,6 +173,8 @@ export default function App(): React.ReactElement {
   const byId = useMemo(() => new Map((dataset?.entities ?? []).map((e) => [e.id, e])), [dataset]);
   const fightPool = useMemo(() => (dataset?.entities ?? []).filter(canFight), [dataset]);
   const pickedSkills = picks.map((id) => byId.get(id)).filter((e) => !!e);
+  const bossProps = (e: Entity) =>
+    boss && canFight(e) ? { notes: bossNotes(boss, e), picked: picks.includes(e.id), full: picks.length >= LOADOUT, onToggle: () => togglePick(e.id) } : undefined;
 
   function markNewsSeen(): void {
     setNewsSeen(LATEST_NEWS);
@@ -275,7 +291,7 @@ export default function App(): React.ReactElement {
           onRemove={togglePick}
           onClear={() => setPicks([])}
           onHint={bossHint}
-          onClose={() => setBossDay(null)}
+          onClose={closeBoss}
         />
       )}
 
@@ -400,6 +416,7 @@ export default function App(): React.ReactElement {
                     setView("mine");
                   }}
                   onClear={saved.clear}
+                  bossFor={bossProps}
                 />
               )}
               {view === "search" && welcome && (
@@ -432,11 +449,7 @@ export default function App(): React.ReactElement {
                     since={dataset?.baseline}
                     saved={saved.has(h.entity.id)}
                     onToggleSave={() => saved.toggle(h.entity.id)}
-                    boss={
-                      boss && canFight(h.entity)
-                        ? { notes: bossNotes(boss, h.entity), picked: picks.includes(h.entity.id), full: picks.length >= LOADOUT, onToggle: () => togglePick(h.entity.id) }
-                        : undefined
-                    }
+                    boss={bossProps(h.entity)}
                   />
                 );
                 return i === 4 && adConfig?.inlineSlot

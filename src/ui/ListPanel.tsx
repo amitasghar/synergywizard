@@ -11,12 +11,14 @@ interface Props {
   byId: Map<string, Entity>;
   since?: string;
   isSaved: (id: string) => boolean;
+  /** Daily Boss add button for a card, when the boss is open. */
+  bossFor?: (e: Entity) => React.ComponentProps<typeof ResultCard>["boss"];
   onToggleSave: (id: string) => void;
   onAddAll: (ids: string[]) => void;
   onClear: () => void;
 }
 
-export function ListPanel({ mode, ids, byId, since, isSaved, onToggleSave, onAddAll, onClear }: Props): React.ReactElement {
+export function ListPanel({ mode, ids, byId, since, isSaved, onToggleSave, onAddAll, onClear, bossFor }: Props): React.ReactElement {
   const [copied, setCopied] = useState<"" | "ok" | "failed">("");
   const entities = ids.map((id) => byId.get(id)).filter((e): e is Entity => !!e);
   const missing = ids.length - entities.length;
@@ -82,7 +84,7 @@ export function ListPanel({ mode, ids, byId, since, isSaved, onToggleSave, onAdd
         )}
       </div>
       {entities.map((e) => (
-        <ResultCard key={e.id} entity={e} since={since} saved={isSaved(e.id)} onToggleSave={() => onToggleSave(e.id)} />
+        <ResultCard key={e.id} entity={e} since={since} saved={isSaved(e.id)} onToggleSave={() => onToggleSave(e.id)} boss={bossFor?.(e)} />
       ))}
     </div>
   );
