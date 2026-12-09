@@ -5,3 +5,7 @@
 # Build assets have content hashes in their names, so they never change.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Sounds keep fixed names and can be swapped, so always revalidate (cheap: unchanged files return 304).
+/sfx/*
+  Cache-Control: public, max-age=0, must-revalidate
