@@ -86,7 +86,8 @@ export function DailyBoss({ boss, picks, pool, onRemove, onClear, onHint, onBusy
     setShown(f.log.length);
     setPhase("done");
     play(f.won ? "bossdie" : "youdie");
-    if (f.crown) timers.current.push(window.setTimeout(() => play("crown"), 1400));
+    if (f.won) timers.current.push(window.setTimeout(() => play("coin", 0.4), 1200)); // the loot drops
+    if (f.crown) timers.current.push(window.setTimeout(() => play("crown"), 1900));
   }
 
   function go(): void {
@@ -105,7 +106,7 @@ export function DailyBoss({ boss, picks, pool, onRemove, onClear, onHint, onBusy
     timers.current = f.log.map((_, i) =>
       window.setTimeout(() => {
         setShown(i + 1);
-        play(f.log[i].good ? (i % 2 ? "hit1" : "hit2") : "hit3", 0.4);
+        play(f.log[i].good ? "hit" : "club", 0.4);
       }, step * (i + 1)),
     );
     timers.current.push(window.setTimeout(() => finish(f), FIGHT_MS));

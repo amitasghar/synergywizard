@@ -1,7 +1,9 @@
-// Daily Boss sounds (public/sfx/boss/, ~150 KB total, fetched only when first played). Mute is remembered.
+// Daily Boss sounds (public/sfx/boss/, made by scripts/boss-sfx.mjs). Each sound has a few variants and one is
+// picked at random; files are fetched only when first played. Mute is remembered.
 const KEY = "sw.bossMuted";
-export type Sfx = "pick" | "start" | "hit1" | "hit2" | "hit3" | "bossdie" | "youdie" | "crown";
-const cache = new Map<Sfx, HTMLAudioElement>();
+const COUNTS = { pick: 4, start: 3, hit: 8, club: 5, bossdie: 2, youdie: 3, coin: 2, crown: 1 } as const;
+export type Sfx = keyof typeof COUNTS;
+const cache = new Map<string, HTMLAudioElement>();
 
 export function isMuted(): boolean {
   try {
@@ -21,10 +23,11 @@ export function setMuted(m: boolean): void {
 
 export function play(name: Sfx, volume = 0.5): void {
   if (isMuted()) return;
-  let a = cache.get(name);
+  const file = `${name}${1 + Math.floor(Math.random() * COUNTS[name])}`;
+  let a = cache.get(file);
   if (!a) {
-    a = new Audio(`/sfx/boss/${name}.mp3`);
-    cache.set(name, a);
+    a = new Audio(`/sfx/boss/${file}.mp3`);
+    cache.set(file, a);
   }
   a.volume = volume;
   a.currentTime = 0;
