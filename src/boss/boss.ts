@@ -170,6 +170,12 @@ export function bossFor(day: number): Boss {
 
 export const canFight = (e: Entity): boolean => e.kind === "skill" || e.kind === "spirit";
 
+/** The boss as fought with this pool: a trait nothing in the game counters (say a patch removed every counter) is dropped, so the day stays winnable. */
+export function playable(boss: Boss, pool: Entity[]): Boss {
+  const traits = boss.traits.filter((t) => pool.some((e) => TRAITS[t].counters(e)));
+  return traits.length === boss.traits.length ? boss : { ...boss, traits };
+}
+
 /** Damage multiplier of a skill against this boss: 0 if it only deals the immune type, 2 if only the weak one. */
 export function multiplier(boss: Boss, e: Entity): number {
   if (!e.damage.length) return 0;

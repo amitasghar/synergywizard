@@ -238,3 +238,35 @@ describe("player wording", () => {
     expect([stem("enemy"), stem("enemies"), stem("warcry"), stem("warcries")]).toEqual(["enem", "enem", "warcr", "warcr"]);
   });
 });
+
+describe("what an entry does", () => {
+  const entities = [
+    entity({ name: "Shock Duration", kind: "passive", stats: ["25% increased Shock Duration"] }),
+    entity({ name: "Shock Effect", kind: "passive", stats: ["15% increased Shock Effect"] }),
+    entity({ name: "Lightning Arrow", text: "Fire an arrow that Shocks enemies." }),
+    entity({ name: "Conduction", kind: "support", stats: ["Supported Skills have 30% chance to Shock"] }),
+    entity({ name: "Frenzy Charge Duration", kind: "passive", stats: ["20% increased Frenzy Charge Duration"] }),
+    entity({ name: "Combat Frenzy", kind: "spirit", text: "While active, grants a Frenzy Charge when you Freeze an enemy." }),
+    entity({ name: "Barrage", text: "Consumes your Frenzy Charges on use to add additional repeats." }),
+    entity({ name: "Damage", kind: "passive", stats: ["10% increased Damage"] }),
+    entity({ name: "Chaos Conduit", kind: "notable", stats: ["Gain 10% of Damage as Extra Chaos Damage"] }),
+  ];
+  const idx = buildIndex({ ...dataset, entities }, null);
+  const names = (query: string) => search(idx, { query, filters: emptyFilters() }).hits.map((h) => h.entity.name);
+
+  it("puts entries that inflict an ailment above entries named after it", () => {
+    for (const q of ["inflict shock", "how do i apply shock", "what causes shock"]) {
+      expect(names(q).slice(0, 2).sort(), q).toEqual(["Conduction", "Lightning Arrow"]);
+    }
+  });
+
+  it("tells gaining from consuming and from merely mentioning", () => {
+    expect(names("how do i get frenzy charges")[0]).toBe("Combat Frenzy");
+    expect(names("what gives me frenzy charges")[0]).toBe("Combat Frenzy");
+    expect(names("use up frenzy charges")[0]).toBe("Barrage");
+  });
+
+  it("leaves stat questions alone", () => {
+    expect(names("get more damage")[0]).toBe("Damage"); // not the entry that "Gains ... Damage as Extra Chaos"
+  });
+});

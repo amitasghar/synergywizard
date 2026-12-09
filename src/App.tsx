@@ -18,7 +18,7 @@ import { WhatsNew } from "./ui/WhatsNew.tsx";
 import { HotpantsDancer } from "./ui/HotpantsDancer.tsx";
 import { LATEST_NEWS } from "./data/whatsnew.ts";
 import type { Entity } from "./data/types.ts";
-import { bossFor, canFight, dayNumber, LOADOUT, notes as bossNotes } from "./boss/boss.ts";
+import { bossFor, canFight, dayNumber, LOADOUT, notes as bossNotes, playable } from "./boss/boss.ts";
 import { DailyBoss, playedToday, type BossHint } from "./boss/DailyBoss.tsx";
 import { play as playSfx } from "./boss/sfx.ts";
 
@@ -113,7 +113,9 @@ export default function App(): React.ReactElement {
     }
   }, [bossDay, picks]);
   const [bossNew, setBossNew] = useState(() => !playedToday());
-  const boss = useMemo(() => (bossDay ? bossFor(bossDay) : null), [bossDay]);
+  const fightPool = useMemo(() => (data.status === "ready" ? data.index.dataset.entities.filter(canFight) : []), [data]);
+  // Before the data loads the pool is empty; keep every trait until then.
+  const boss = useMemo(() => (bossDay ? (fightPool.length ? playable(bossFor(bossDay), fightPool) : bossFor(bossDay)) : null), [bossDay, fightPool]);
 
   function openBoss(source: string): void {
     track("boss_open", { source });
@@ -215,7 +217,6 @@ export default function App(): React.ReactElement {
     modelStatus === "ready" ? "Smart search" : modelStatus === "loading" ? "Loading smart search…" : modelStatus === "error" ? "Keyword search" : "";
   const dataset = data.status === "ready" ? data.index.dataset : null;
   const byId = useMemo(() => new Map((dataset?.entities ?? []).map((e) => [e.id, e])), [dataset]);
-  const fightPool = useMemo(() => (dataset?.entities ?? []).filter(canFight), [dataset]);
   const pickedSkills = picks.map((id) => byId.get(id)).filter((e) => !!e);
   const bossProps = (e: Entity) =>
     boss && canFight(e)

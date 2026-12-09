@@ -11,6 +11,10 @@ on:
         description: Rebuild even if the RePoE version is unchanged
         type: boolean
         default: false
+      allow_shrink:
+        description: Publish even if many entries disappeared (a big patch like 1.0 that renames or removes a lot)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -39,10 +43,12 @@ jobs:
 
       - run: npm ci
 
-      - run: npm test
+      # Code is tested by scripts/deploy.mjs before every code deploy. Here the tests only guard the data build,
+      # so the Daily Boss tests (which play a year of bosses against the live data) can't hold back a new patch.
+      - run: npx vitest run --exclude src/boss/boss.test.ts
 
       - name: Build data
-        run: node datagen/cli.ts ${{ inputs.force && '--force' || '' }}
+        run: node datagen/cli.ts ${{ inputs.force && '--force' || '' }} ${{ inputs.allow_shrink && '--allow-shrink' || '' }}
 
       - name: Commit data
         id: commit

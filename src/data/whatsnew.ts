@@ -10,7 +10,7 @@ export interface NewsItem {
 }
 
 export const WHATS_NEW: NewsItem[] = [
-  { date: "2026-12-09", text: "Search understands mechanics better: \"consume ignite\", \"consume frenzy charges\" or \"explode corpses\" now find the skills and supports that actually do it. Search also understands player wording and abbreviations (es, cdr, aoe, use up, immune to), small typos, and \"without X\" to leave things out.", feedback: true },
+  { date: "2026-12-09", text: "Search understands mechanics better: \"consume ignite\", \"consume frenzy charges\" or \"explode corpses\" now find the skills and supports that actually do it. Search also understands player wording and abbreviations (es, cdr, aoe, use up, immune to), small typos, and \"without X\" to leave things out. Asking what something does (\"apply poison\", \"inflict shock\", \"gain frenzy charges\") now puts the skills that do it ahead of passives that only boost it.", feedback: true },
   { date: "2026-12-09", text: "⚔️ Daily Boss: a new boss every day. Search for 4 skills that counter its traits, fight it, and share your kill time." },
   { date: "2026-11-18", text: "A ✕ in the search box clears your search in one tap (Esc works too). Your filters stay put.", feedback: true },
   { date: "2026-11-14", text: "Fixed: some Path of Exile 1 uniques had slipped into the search. Uniques are PoE2-only again.", feedback: true },

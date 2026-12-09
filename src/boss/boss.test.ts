@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Dataset, Entity } from "../data/types.ts";
-import { bestTime, bossFor, canFight, dayNumber, fight, formatTime, multiplier, shareText, TRAITS, TRAITS_PER_BOSS, TRUCK_DEATH, type TraitId } from "./boss.ts";
+import { bestTime, bossFor, playable, canFight, dayNumber, fight, formatTime, multiplier, shareText, TRAITS, TRAITS_PER_BOSS, TRUCK_DEATH, type TraitId } from "./boss.ts";
 
 const data = JSON.parse(readFileSync("public/data/poe2.json", "utf8")) as Dataset;
 const pool = data.entities.filter(canFight);
@@ -78,7 +78,7 @@ describe("daily boss", () => {
   it("every boss for the first year can be beaten with the crown, and is not trivial", () => {
     const times: number[] = [];
     for (let d = 1; d <= 365; d++) {
-      const b = bossFor(d);
+      const b = playable(bossFor(d), pool);
       const best = bestTime(b, pool, true); // best time that also counters every trait
       expect(best, `boss ${d}`).toBeLessThan(Infinity);
       times.push(best);
@@ -94,5 +94,12 @@ describe("daily boss", () => {
 
   it("finds a real skill's notes", () => {
     expect(byName("Fireball").damage).toContain("fire");
+  });
+
+  it("drops a trait nothing in the game counters, so the day stays winnable", () => {
+    const b = bossFor(1);
+    const stripped = pool.filter((e) => !TRAITS[b.traits[0]].counters(e));
+    expect(playable(b, stripped).traits).toEqual(b.traits.slice(1));
+    expect(playable(b, pool)).toBe(b);
   });
 });

@@ -2,6 +2,7 @@
 //   keyword hits + plain-English intent ("protect" → Defensive) + embedding similarity.
 import type { Dataset, Entity, EntityKind } from "../data/types.ts";
 import { effectsForQuery } from "../data/effects.ts";
+import { mechanicsOf, queryVerb, VERB_STEM } from "./mechanics.ts";
 
 export interface Filters {
   kinds: EntityKind[];
@@ -60,6 +61,8 @@ export interface SearchIndex {
   segments: string[][];
   /** Every word of 4+ letters in the data, with how many entries use it: the dictionary typos are corrected against. */
   vocab: Map<string, number>;
+  /** Per entity: what it does, as "verb:object" ("consume:ignite"), read from its text. See mechanics.ts. */
+  mechanics: string[][];
 }
 
 export interface Hit {
@@ -117,6 +120,10 @@ const TOGETHER_MAX_WORDS = 3;
 // Four or five words still count, but only side by side.
 const TOGETHER_MAX_WORDS_TIGHT = 5;
 // The player typed "skills" / "supports" / "passives": that kind leads, and so do entries carrying the named gem tag or weapon.
+// The entry does what the query's verb asks ("inflict shock" → "Shocks enemies"): worth as much as TOGETHER, plus a
+// step so it leads entries that only mention the same words ("Shock Duration", "Frenzy Charge Duration").
+const MECHANIC = 0.7;
+const MECHANIC_OVER_MENTION = 0.3;
 const KIND_NAMED_BOOST = 0.35;
 const FIELD_BOOST = 0.3;
 
@@ -129,7 +136,8 @@ export function buildIndex(dataset: Dataset, vectors: Int8Array | null): SearchI
   );
   const vocab = new Map<string, number>();
   for (const hay of haystacks) for (const w of new Set(hay.split(/[^a-z]+/))) if (w.length >= 4) vocab.set(w, (vocab.get(w) ?? 0) + 1);
-  return { dataset, vectors, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab };
+  const mechanics = dataset.entities.map((e) => mechanicsOf(e.text, e.stats));
+  return { dataset, vectors, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics };
 }
 
 // "effects that consume ignite": the noun in front of "that" names nothing. "curse effect" keeps its word.
@@ -334,6 +342,11 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const wantTags = TAG_WORDS.filter(([re]) => re.test(phrase)).flatMap(([, t]) => t);
   const wantClasses = CLASS_WORDS.filter(([re]) => re.test(phrase)).flatMap(([, c]) => c);
   const semantic = !!(queryVector && index.vectors && phrase);
+  // "what gives me frenzy charges": a verb, and the words it acts on.
+  // Not with "more" / "increased": "get more damage" asks for a stat, not for something that grants damage.
+  const verb = terms.some((t) => t.optional) ? null : queryVerb(phrase);
+  const objects = verb ? need.filter((t) => !VERB_STEM.test(t.stem)) : [];
+  const wantMechanic = verb && objects.length >= 1 && objects.length <= 3 ? `${verb}:` : null;
 
   const hits: Hit[] = [];
   // Best score before the together boost: the cutoff hangs off this, so a couple of boosted entries can't cut the list short.
@@ -356,7 +369,8 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
     const classBoost = e.kind === "unique" && wantClasses.length ? (wantClasses.some((c) => e.tags.includes(c)) ? 0.2 : 0.05) : 0;
     // Small passives repeat the same stat many times; let gems and notables lead.
     const kindPenalty = e.kind === "passive" ? 0.04 : 0;
-    const togetherBoost = TOGETHER * togetherScore(index, i, terms);
+    const does = wantMechanic !== null && index.mechanics[i].some((m) => m.startsWith(wantMechanic) && objects.every((t) => t.re.test(m.slice(wantMechanic.length))));
+    const togetherBoost = Math.max(TOGETHER * togetherScore(index, i, terms), does ? MECHANIC : 0) + (does ? MECHANIC_OVER_MENTION : 0);
     let score: number;
     if (semantic) {
       // Keyword hits are capped so one exact name match can't push every meaning-match below the cutoff;
@@ -368,7 +382,7 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
       score = kw + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
     }
     // Literal matches are never cut: every word of the query that names something is in the entry.
-    if (need.length && need.every((t) => t.re.test(index.haystacks[i]))) literal.add(e);
+    if (does || (need.length && need.every((t) => t.re.test(index.haystacks[i])))) literal.add(e);
     hits.push({ entity: e, score });
     // The exact-name bonus is left out as well, or one exact hit would cut everything else down to MIN_RESULTS.
     bestPlain = Math.max(bestPlain, score - togetherBoost - (semantic && index.names[i] === phrase ? 1 : 0));
