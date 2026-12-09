@@ -4,7 +4,7 @@ import { adConfig } from "./ads/config.ts";
 import { mustAsk, track } from "./api/analytics.ts";
 import { useDebouncedValue } from "./hooks/useDebouncedValue.ts";
 import { useEmbedder } from "./hooks/useEmbedder.ts";
-import { emptyFilters, parseQuery, search, type Filters } from "./search/search.ts";
+import { emptyFilters, matchesFilters, parseQuery, search, type Filters } from "./search/search.ts";
 import { readUrl, writeUrl } from "./search/url.ts";
 import { useDataset } from "./search/useDataset.ts";
 import { AdSlot } from "./ui/AdSlot.tsx";
@@ -19,13 +19,24 @@ import { HotpantsDancer } from "./ui/HotpantsDancer.tsx";
 import { LATEST_NEWS } from "./data/whatsnew.ts";
 import type { Entity } from "./data/types.ts";
 import { bossFor, canFight, dayNumber, LOADOUT, notes as bossNotes } from "./boss/boss.ts";
-import { DailyBoss, playedToday } from "./boss/DailyBoss.tsx";
+import { DailyBoss, playedToday, type BossHint } from "./boss/DailyBoss.tsx";
 import { play as playSfx } from "./boss/sfx.ts";
 
-/** ?boss=N opens that day's boss (never a future one). */
+/** ?boss=N opens that day's boss. One day ahead is allowed: a friend in a later timezone may already be there. */
 function readBossDay(): number | null {
   const n = Number(new URLSearchParams(window.location.search).get("boss"));
-  return Number.isInteger(n) && n >= 1 ? Math.min(n, dayNumber()) : null;
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, dayNumber() + 1) : null;
+}
+
+// Picks survive a reload (phones discard background tabs), per boss day.
+const PICKS_KEY = "sw.bossPicks";
+function loadPicks(day: number | null): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(PICKS_KEY) ?? "null") as { day: number; ids: string[] } | null;
+    return v && v.day === day && Array.isArray(v.ids) ? v.ids.slice(0, LOADOUT) : [];
+  } catch {
+    return [];
+  }
 }
 
 const FEEDBACK_URL = "https://90sgamer.com/games/synergy-wizard/#feedback";
@@ -80,19 +91,40 @@ export default function App(): React.ReactElement {
   const [bossDay, setBossDay] = useState<number | null>(readBossDay);
   // The boss's 🔎 shortcuts change the search; closing the boss puts the search from before it opened back.
   const beforeBoss = useRef<{ query: string; filters: Filters } | null>(bossDay ? { query: initial.query, filters: initial.filters } : null);
-  const [picks, setPicks] = useState<string[]>([]);
+  const [picks, setPicks] = useState<string[]>(() => loadPicks(bossDay));
+  const [bossBusy, setBossBusy] = useState(false);
+  const [bossFilter, setBossFilter] = useState<BossHint | null>(null);
+  // The phone "back to boss" bar only shows while the boss panel is scrolled away.
+  const [bossInView, setBossInView] = useState(true);
+  useEffect(() => {
+    const el = bossDay ? document.getElementById("daily-boss") : null;
+    if (!el || !("IntersectionObserver" in window)) return;
+    const io = new IntersectionObserver(([e]) => setBossInView(e.isIntersecting), { threshold: 0.05 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [bossDay, data.status]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(PICKS_KEY, JSON.stringify({ day: bossDay, ids: picks }));
+    } catch {
+      /* private mode */
+    }
+  }, [bossDay, picks]);
   const [bossNew, setBossNew] = useState(() => !playedToday());
   const boss = useMemo(() => (bossDay ? bossFor(bossDay) : null), [bossDay]);
 
   function openBoss(source: string): void {
     track("boss_open", { source });
     if (!bossDay) beforeBoss.current = { query, filters };
-    setBossDay(dayNumber());
+    const day = dayNumber();
+    if (day !== bossDay) setPicks(loadPicks(day));
+    setBossDay(day);
     setBossNew(false);
     setNewsOpen(false);
     window.setTimeout(() => document.getElementById("daily-boss")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
   function togglePick(id: string): void {
+    if (bossBusy) return; // no changes mid-fight
     if (picks.includes(id)) return setPicks(picks.filter((x) => x !== id));
     if (picks.length >= LOADOUT) return;
     track("boss_pick", { id });
@@ -102,6 +134,7 @@ export default function App(): React.ReactElement {
   function closeBoss(): void {
     track("boss_close", { picks: picks.length });
     setBossDay(null);
+    setBossFilter(null);
     setPicks([]);
     if (beforeBoss.current) {
       setQuery(beforeBoss.current.query);
@@ -109,10 +142,12 @@ export default function App(): React.ReactElement {
       beforeBoss.current = null;
     }
   }
-  function bossHint(h: { label: string; query?: string; effect?: string; damage?: string }): void {
+  // A 🔎 shortcut lists exactly the skills that count for it (the game's own rule), leaving your filters alone.
+  function bossHint(h: BossHint): void {
     track("boss_hint", { hint: h.label });
-    setQuery(h.query ?? "");
-    setFilters({ ...emptyFilters(), kinds: ["skill", "spirit"], effects: h.effect ? [h.effect] : [], damage: h.damage ? [h.damage] : [] });
+    setQuery("");
+    setBossFilter(h);
+    setLimit(PAGE);
     setBrowse(true);
     setView("search");
     window.setTimeout(() => searchRef.current?.closest("section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
@@ -122,14 +157,17 @@ export default function App(): React.ReactElement {
   function clearSearch(): void {
     track("search_clear");
     setQuery("");
+    setBossFilter(null);
     setView("search");
     searchRef.current?.focus();
   }
 
   useEffect(() => {
-    window.history.replaceState(null, "", `${window.location.pathname}${writeUrl(debounced, filters)}`);
+    const qs = writeUrl(debounced, filters);
+    const boss = bossDay ? `${qs ? "&" : "?"}boss=${bossDay}` : "";
+    window.history.replaceState(null, "", `${window.location.pathname}${qs}${boss}`);
     setLimit(PAGE);
-  }, [debounced, filters]);
+  }, [debounced, filters, bossDay]);
 
   // `-word` exclusions filter results; they stay out of the embedding.
   const meaning = useMemo(() => parseQuery(debounced).text, [debounced]);
@@ -150,9 +188,13 @@ export default function App(): React.ReactElement {
 
   const results = useMemo(() => {
     if (data.status !== "ready") return null;
+    if (bossFilter && boss && !debounced.trim()) {
+      const all = data.index.dataset.entities.filter((e) => canFight(e) && bossFilter.test(e) && matchesFilters(e, filters));
+      return { hits: all.slice(0, limit).map((entity) => ({ entity, score: 0 })), total: all.length };
+    }
     const vec = queryVector && queryVector.q === meaning ? queryVector.v : null;
     return search(data.index, { query: debounced, filters, queryVector: vec, limit });
-  }, [data, debounced, meaning, filters, queryVector, limit]);
+  }, [data, debounced, meaning, filters, queryVector, limit, bossFilter, boss]);
 
   function toggle(field: keyof Filters, value: string): void {
     track("filter_use", { group: field, value });
@@ -174,7 +216,9 @@ export default function App(): React.ReactElement {
   const fightPool = useMemo(() => (dataset?.entities ?? []).filter(canFight), [dataset]);
   const pickedSkills = picks.map((id) => byId.get(id)).filter((e) => !!e);
   const bossProps = (e: Entity) =>
-    boss && canFight(e) ? { notes: bossNotes(boss, e), picked: picks.includes(e.id), full: picks.length >= LOADOUT, onToggle: () => togglePick(e.id) } : undefined;
+    boss && canFight(e)
+      ? { notes: bossNotes(boss, e), picked: picks.includes(e.id), full: bossBusy || picks.length >= LOADOUT, onToggle: () => togglePick(e.id) }
+      : undefined;
 
   function markNewsSeen(): void {
     setNewsSeen(LATEST_NEWS);
@@ -291,6 +335,7 @@ export default function App(): React.ReactElement {
           onRemove={togglePick}
           onClear={() => setPicks([])}
           onHint={bossHint}
+          onBusy={setBossBusy}
           onClose={closeBoss}
         />
       )}
@@ -341,6 +386,7 @@ export default function App(): React.ReactElement {
                 autoFocus
                 onChange={(e) => {
                   setQuery(e.target.value);
+                  setBossFilter(null);
                   setView("search");
                 }}
                 onKeyDown={(e) => {
@@ -402,6 +448,12 @@ export default function App(): React.ReactElement {
               ))}
             </div>
 
+            {boss && bossFilter && !debounced.trim() && view === "search" && (
+              <div className="mt-1 flex flex-wrap items-center gap-2 px-2 py-1 bg-[#fff7b0] border border-[#b8860b] text-[13px] font-ui">
+                <span>⚔️ Showing <b>{bossFilter.label}</b> for today's boss ({results?.total ?? 0})</span>
+                <button type="button" className="link-btn" onClick={() => setBossFilter(null)}>✕ show everything</button>
+              </div>
+            )}
             <div className="sunken-panel mt-1 bg-white" style={{ maxHeight: "none", overflow: "visible" }}>
               {view !== "search" && dataset && (
                 <ListPanel
@@ -534,7 +586,7 @@ export default function App(): React.ReactElement {
           Cookie settings
         </button>
       </footer>
-      {boss && picks.length > 0 && !consentOpen && (
+      {boss && !consentOpen && !bossInView && (
         <button type="button" className="boss-bar md:hidden" onClick={() => document.getElementById("daily-boss")?.scrollIntoView({ behavior: "smooth" })}>
           ⚔️ {picks.length}/{LOADOUT} picked · {picks.length === LOADOUT ? "Go fight ▲" : "back to boss ▲"}
         </button>

@@ -1,10 +1,10 @@
-// Pixel boss drawn from its seed and traits, so each day looks different and the look hints at the fight:
-// wings = Skyborne, armour plates = Iron Hide, spiderlings = Brood Mother, afterimage = Blinker,
-// big fists = Hits Like a Truck, steam and red eyes = Enrage. Colour = what it's immune to.
-import { rng, type Boss, type Element } from "./boss.ts";
+// Pixel boss drawn from its seed: one of several body types (golem, slime, serpent, spider, floating eye,
+// brute, wraith, beetle), colour from what it's immune to, and ONE signature trait shown so the look hints at
+// the fight without every boss growing the same wings. All original art.
+import { rng, type Boss, type Element, type TraitId } from "./boss.ts";
 
-export const GRID_W = 22;
-export const GRID_H = 18;
+export const GRID_W = 24;
+export const GRID_H = 20;
 
 export interface Px {
   x: number;
@@ -22,105 +22,180 @@ const PALETTES: Record<Element, [string, string][]> = {
   physical: [["#c0c0c0", "#606060"], ["#c8a27a", "#6b4a2a"], ["#9aa88a", "#4d5a3d"]],
 };
 
+export const BODIES = ["golem", "slime", "serpent", "spider", "eye", "brute", "wraith", "beetle"] as const;
+export type Body = (typeof BODIES)[number];
+
+/** Which body and signature trait a boss gets. */
+export function looks(boss: Boss): { body: Body; signature: TraitId } {
+  const r = rng(boss.seed ^ 0x5bd1e995);
+  return { body: BODIES[Math.floor(r() * BODIES.length)], signature: boss.traits[Math.floor(r() * boss.traits.length)] };
+}
+
+const WHITE = "#fff";
+const BLACK = "#000";
+
+class Canvas {
+  px = new Map<string, Px>();
+  set(x: number, y: number, c: string): void {
+    x = Math.round(x);
+    y = Math.round(y);
+    if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) return;
+    this.px.set(`${x},${y}`, { x, y, c });
+  }
+  has(x: number, y: number): boolean {
+    return this.px.has(`${x},${y}`);
+  }
+  /** Draw at x and mirrored across the centre line. */
+  sym(x: number, y: number, c: string): void {
+    this.set(x, y, c);
+    this.set(GRID_W - 1 - x, y, c);
+  }
+  rect(x0: number, y0: number, w: number, h: number, c: string, mirror = false): void {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) (mirror ? this.sym(x, y, c) : this.set(x, y, c));
+  }
+  ellipse(cx: number, cy: number, rx: number, ry: number, c: string): void {
+    for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++)
+      for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++)
+        if (((x - cx) / (rx + 0.5)) ** 2 + ((y - cy) / (ry + 0.5)) ** 2 <= 1) this.set(x, y, c);
+  }
+  /** Shade the lower edge of body pixels, then a black outline around everything. */
+  finish(main: string, dark: string): Px[] {
+    const base = [...this.px.values()];
+    for (const p of base) if (p.c === main && !this.has(p.x, p.y + 1)) p.c = dark;
+    const outline = new Map<string, Px>();
+    for (const p of base)
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const x = p.x + dx;
+        const y = p.y + dy;
+        if (x >= 0 && y >= 0 && x < GRID_W && y < GRID_H && !this.has(x, y)) outline.set(`${x},${y}`, { x, y, c: BLACK });
+      }
+    return [...outline.values(), ...base];
+  }
+}
+
+const C = GRID_W / 2 - 0.5; // centre line
+
 export function spritePixels(boss: Boss): Px[] {
   const r = rng(boss.seed);
   const [main, dark] = PALETTES[boss.immune][Math.floor(r() * 3)];
-  const has = (t: Boss["traits"][number]) => boss.traits.includes(t);
-  const cx = GRID_W / 2; // body is mirrored around this line
-  const half = 3 + Math.floor(r() * 4); // 3–6 pixels each side
-  const top = 3 + Math.floor(r() * 3);
-  const bottom = 13 + Math.floor(r() * 2);
-  const shape = Math.floor(r() * 3); // 0 round, 1 pear, 2 boxy
-  const grid = new Map<string, Px>();
-  const put = (x: number, y: number, c: string, ghost = false) => {
-    if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) return;
-    grid.set(`${x},${y}`, { x, y, c, ghost });
+  const { body, signature } = looks(boss);
+  const k = new Canvas();
+  const eyeC = signature === "enrage" ? "#ff0000" : r() < 0.5 ? "#ffe600" : "#ff2020";
+  const eye = (x: number, y: number) => {
+    k.sym(x, y, WHITE);
+    k.sym(x, y + 1, eyeC);
   };
-  const mirror = (dx: number, y: number, c: string) => {
-    put(cx - 1 - dx, y, c);
-    put(cx + dx, y, c);
+  const teeth = (y: number, half: number) => {
+    for (let x = Math.round(C - half); x <= Math.round(C + half); x++) k.set(x, y, x % 2 ? WHITE : BLACK);
   };
 
-  // Body: a solid core with a ragged, seeded edge.
-  for (let y = top; y <= bottom; y++) {
-    const t = (y - top) / (bottom - top);
-    let w = shape === 0 ? half * Math.sin(Math.PI * Math.min(0.95, 0.15 + t)) + 1 : shape === 1 ? half * (0.55 + 0.5 * t) : half;
-    w = Math.max(2, Math.round(w + (r() < 0.3 ? 1 : 0)));
-    for (let dx = 0; dx < w; dx++) mirror(dx, y, dx === w - 1 || r() < 0.12 ? dark : main);
-  }
-  // Legs or a tail.
-  const legs = r() < 0.6;
-  for (let y = bottom + 1; y < Math.min(GRID_H, bottom + 3); y++) {
-    if (legs) mirror(Math.max(1, half - 2), y, dark);
-    else mirror(0, y, dark);
-  }
-
-  // Horns.
-  if (r() < 0.65) {
-    const hx = Math.max(1, half - 1 - Math.floor(r() * 2));
-    mirror(hx, top - 1, "#fff");
-    mirror(hx + (r() < 0.5 ? 1 : 0), top - 2, "#fff");
-  }
-
-  // Face: 1–3 eyes and a mouth.
-  const eyeY = top + 2 + Math.floor(r() * 2);
-  const eyeColor = has("enrage") ? "#ff0000" : r() < 0.5 ? "#ffe600" : "#e00000";
-  const eyes = Math.floor(r() * 3) + 1;
-  const drawEye = (x: number) => {
-    put(x, eyeY, "#fff");
-    put(x, eyeY + 1, eyeColor);
-  };
-  if (eyes !== 2) {
-    // a big centre eye (and two more for 3)
-    drawEye(cx - 1);
-    drawEye(cx);
-  }
-  if (eyes >= 2) {
-    const ex = Math.min(half - 1, 2);
-    drawEye(cx - 1 - ex);
-    drawEye(cx + ex);
-  }
-  const mouthY = eyeY + 3;
-  const mouth = Math.floor(r() * 3);
-  const mw = Math.min(half - 1, 2 + Math.floor(r() * 2));
-  for (let dx = 0; dx < mw; dx++) mirror(dx, mouthY, mouth === 2 ? "#000" : dx % 2 ? "#fff" : "#000");
-  if (mouth === 1) mirror(mw - 1, mouthY + 1, "#fff"); // fangs
-  if (mouth === 2) mirror(0, mouthY + 1, "#ff6fa8"); // tongue
-
-  // Traits.
-  if (has("ironhide")) {
-    for (let dx = 0; dx < half + 1; dx++) mirror(dx, top, "#8a8a8a");
-    for (let y = top + 4; y <= bottom - 1; y += 3) mirror(half, y, "#d0d0d0");
-  }
-  if (has("skyborne")) {
-    const wy = top + 1;
-    // Bat wings: rising to a tip, with a scalloped lower edge.
-    for (let i = 0; i < 6; i++) {
-      for (let y = wy - i; y <= wy + 4 - (i % 2) - Math.floor(i / 2); y++) mirror(half + 1 + i, y, y === wy - i ? dark : "#3a2a4a");
+  switch (body) {
+    case "golem":
+      k.rect(5, 7, 7, 7, main, true); // torso
+      k.rect(9, 3, 3, 4, main, true); // head
+      k.rect(3, 7, 2, 8, dark, true); // arms
+      k.rect(2, 14, 3, 2, main, true); // hands
+      k.rect(7, 14, 3, 5, dark, true); // legs
+      for (let i = 0; i < 3; i++) k.sym(7 + i * 2, 9 + (i % 2) * 2, BLACK); // cracks
+      eye(10, 4);
+      break;
+    case "slime":
+      k.ellipse(C, 12, 9, 6, main);
+      k.rect(2, 13, 20, 4, main);
+      for (let x = 3; x < 21; x += 3) k.set(x, 17 + (x % 2), main); // drips
+      k.set(C - 4, 8, WHITE), k.set(C - 5, 9, WHITE); // shine
+      eye(8, 10);
+      eye(10, 11);
+      teeth(15, 4);
+      break;
+    case "serpent": {
+      for (let y = 18; y >= 6; y--) k.rect(Math.round(C + Math.sin(y / 2.2) * 4) - 2, y, 5, 1, main);
+      const hx = Math.round(C + Math.sin(6 / 2.2) * 4);
+      k.ellipse(hx, 4, 4, 2, main); // head
+      k.set(hx - 2, 3, WHITE), k.set(hx + 2, 3, WHITE), k.set(hx - 2, 4, eyeC), k.set(hx + 2, 4, eyeC);
+      k.set(hx, 7, "#ff6fa8"), k.set(hx - 1, 8, "#ff6fa8"), k.set(hx + 1, 8, "#ff6fa8"); // forked tongue
+      k.set(hx - 3, 6, WHITE), k.set(hx + 3, 6, WHITE); // fangs
+      break;
     }
+    case "spider":
+      k.ellipse(C, 12, 5, 4, main); // abdomen
+      k.ellipse(C, 6, 3, 2, main); // head
+      for (let i = 0; i < 4; i++) {
+        const y = 7 + i * 2;
+        k.sym(6, y, dark), k.sym(5, y - 1, dark), k.sym(4, y - 1, dark), k.sym(3, y, dark), k.sym(2, y + 1, dark), k.sym(2, y + 2, dark);
+      }
+      for (let i = 0; i < 3; i++) k.sym(10 + (i % 2), 5 + (i > 1 ? 1 : 0), WHITE); // eye cluster
+      k.sym(10, 8, WHITE); // fangs
+      k.set(C, 12, WHITE), k.set(C, 13, WHITE); // hourglass mark
+      break;
+    case "eye":
+      k.ellipse(C, 8, 7, 7, main);
+      k.ellipse(C, 8, 4, 3, WHITE);
+      k.ellipse(C, 8, 2, 2, eyeC);
+      k.set(C - 0.5, 8, BLACK), k.set(C + 0.5, 8, BLACK);
+      for (let i = 0; i < 4; i++) {
+        const x = 6 + i * 4;
+        for (let y = 16; y < 20; y++) k.set(x + ((y + i) % 2), y, dark); // tentacles
+      }
+      for (let i = 0; i < 5; i++) k.sym(7 + i, i % 2 ? 0 : 1, dark); // lid spikes
+      break;
+    case "brute":
+      k.ellipse(C, 12, 8, 6, main); // belly
+      k.rect(9, 4, 3, 4, main, true); // small head
+      k.sym(8, 3, WHITE), k.sym(7, 2, WHITE); // horns
+      k.rect(2, 8, 3, 6, main, true); // arms
+      k.rect(1, 14, 4, 3, dark, true); // fists
+      k.rect(7, 18, 3, 2, dark, true); // feet
+      eye(10, 5);
+      teeth(7, 1);
+      k.set(C, 13, dark); // belly button
+      break;
+    case "wraith":
+      k.ellipse(C, 5, 4, 4, dark); // hood
+      for (let y = 8; y < 19; y++) {
+        const half = 3 + (y - 8) * 0.6;
+        k.rect(Math.round(C - half), y, Math.round(half * 2) + 1, 1, main);
+      }
+      k.ellipse(C, 6, 2, 2, BLACK); // face hole
+      k.sym(10, 6, eyeC);
+      k.rect(4, 10, 3, 1, main, true), k.rect(3, 11, 2, 3, WHITE, true); // bony hands
+      break;
+    case "beetle":
+      k.ellipse(C, 11, 8, 6, main); // shell
+      for (let y = 6; y < 17; y++) k.set(C - 0.5, y, BLACK); // shell split
+      k.ellipse(C, 4, 3, 2, dark); // head
+      k.sym(9, 1, WHITE), k.sym(8, 0, WHITE); // mandibles
+      for (let i = 0; i < 3; i++) k.sym(3, 8 + i * 3, dark), k.sym(2, 9 + i * 3, dark); // legs
+      k.sym(7, 9, WHITE), k.sym(8, 13, WHITE); // spots
+      eye(10, 4);
+      break;
   }
-  if (has("truck")) {
-    const fy = top + 5 + Math.floor(r() * 2);
-    for (let y = fy; y < fy + 3; y++) for (let dx = half + 1; dx < half + 4; dx++) mirror(dx, y, y === fy ? "#fff" : dark);
+
+  // One signature trait, drawn on top.
+  switch (signature) {
+    case "skyborne":
+      for (let i = 0; i < 5; i++) for (let y = 2 - i; y <= 6 - Math.floor(i / 2); y++) k.sym(i, y + 4, y === 2 - i ? dark : "#3a2a4a");
+      break;
+    case "ironhide":
+      k.rect(7, 0, 10, 1, "#9a9a9a");
+      for (let y = 7; y < 16; y += 4) k.sym(5, y, "#d0d0d0"), k.sym(6, y, "#d0d0d0");
+      break;
+    case "truck":
+      k.rect(0, 12, 2, 4, "#e0e0e0", true);
+      break;
+    case "enrage":
+      k.sym(5, 1, WHITE), k.sym(4, 0, "#d0d0d0"), k.sym(6, 0, "#d0d0d0");
+      break;
+    case "swarm":
+      for (const sx of [0, GRID_W - 3]) {
+        k.rect(sx, 18, 3, 1, dark);
+        k.set(sx + 1, 17, main);
+      }
+      break;
+    case "blink":
+      break; // afterimage below
   }
-  if (has("enrage")) {
-    mirror(half - 1, top - 3, "#ffffff");
-    mirror(half, top - 4, "#d0d0d0");
-    put(cx + half - 2, top + 1, "#ff0000");
-    put(cx + half - 3, top, "#ff0000");
-  }
-  if (has("swarm")) {
-    for (const sx of [1, GRID_W - 4]) {
-      const sy = GRID_H - 3;
-      put(sx, sy, dark), put(sx + 1, sy, dark), put(sx + 2, sy, dark);
-      put(sx + 1, sy - 1, main);
-      put(sx, sy + 1, "#000"), put(sx + 2, sy + 1, "#000");
-    }
-  }
-  const px = [...grid.values()];
-  if (has("blink")) {
-    // A faint copy two pixels to the left, drawn first so the real boss sits on top.
-    return [...px.map((p) => ({ ...p, x: p.x - 2, ghost: true })), ...px];
-  }
+  const px = k.finish(main, dark);
+  if (signature === "blink") return [...px.map((p) => ({ ...p, x: p.x - 2, ghost: true })), ...px];
   return px;
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Dataset, Entity } from "../data/types.ts";
-import { bestTime, bossFor, canFight, dayNumber, fight, formatTime, multiplier, shareText, TRAITS, TRAITS_PER_BOSS } from "./boss.ts";
+import { bestTime, bossFor, canFight, dayNumber, fight, formatTime, multiplier, shareText, TRAITS, TRAITS_PER_BOSS, TRUCK_DEATH, type TraitId } from "./boss.ts";
 
 const data = JSON.parse(readFileSync("public/data/poe2.json", "utf8")) as Dataset;
 const pool = data.entities.filter(canFight);
@@ -39,11 +39,11 @@ describe("daily boss", () => {
   });
 
   it("uncountered deadly traits kill you; countering everything gives the crown", () => {
-    const b = { ...bossFor(1), immune: "cold" as const, weak: "fire" as const, traits: ["swarm", "truck", "enrage"] as const };
+    const b = { ...bossFor(1), immune: "cold" as const, weak: "fire" as const, traits: ["swarm", "truck", "enrage"] as const, hp: 1000, soft: "none" };
     const plain = Array.from({ length: 4 }, () => skill({ damage: ["physical"] }));
     const lost = fight({ ...b, traits: [...b.traits] }, plain);
     expect(lost.won).toBe(false);
-    expect(lost.time).toBe(20);
+    expect(lost.time).toBe(TRUCK_DEATH);
     expect(lost.bossLeft).toBeGreaterThan(0);
     const team = [
       skill({ name: "A", damage: ["fire"], tags: ["aoe"] }),
@@ -54,6 +54,18 @@ describe("daily boss", () => {
     const f = fight({ ...b, traits: [...b.traits] }, team);
     expect(f).toMatchObject({ won: true, crown: true, time: 12.5 });
     expect(shareText({ ...b, traits: [...b.traits] }, f, "https://synergywizard.com/?boss=1")).toContain("🟩🟩🟩 ☠️ Killed in 0:12.5 👑");
+    // The crown also needs a time close to the day's best.
+    expect(fight({ ...b, traits: [...b.traits] }, team, 8).crown).toBe(false);
+  });
+
+  it("a skill counters only one trait", () => {
+    const b = { ...bossFor(1), immune: "cold" as const, weak: "fire" as const, traits: ["swarm", "skyborne"] as TraitId[], hp: 1000, soft: "none" };
+    const both = skill({ name: "Both", damage: ["fire"], tags: ["aoe", "projectile"] });
+    const plain = skill({ name: "Plain", damage: ["fire"] });
+    const f = fight(b, [both, plain, plain, plain]);
+    expect(Object.values(f.countered).filter(Boolean)).toHaveLength(1);
+    const g = fight(b, [both, skill({ name: "Aoe", damage: ["fire"], tags: ["aoe"] }), plain, plain]);
+    expect(g.countered).toEqual({ swarm: true, skyborne: true });
   });
 
   it("every trait has real counters in the data, including ones that deal damage", () => {
@@ -67,12 +79,12 @@ describe("daily boss", () => {
     const times: number[] = [];
     for (let d = 1; d <= 365; d++) {
       const b = bossFor(d);
-      const best = bestTime(b, pool);
+      const best = bestTime(b, pool, true); // best time that also counters every trait
       expect(best, `boss ${d}`).toBeLessThan(Infinity);
       times.push(best);
     }
-    // A random loadout should usually lose or be well off the best time.
-    expect(Math.min(...times)).toBeGreaterThanOrEqual(12.5);
+    // The best time changes from day to day, so shared results differ.
+    expect(new Set(times).size).toBeGreaterThan(15);
   }, 60_000);
 
   it("formats times", () => {
