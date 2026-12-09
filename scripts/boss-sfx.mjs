@@ -7,13 +7,12 @@ import { createRequire } from "node:module";
 const ffmpeg = createRequire(import.meta.url)("ffmpeg-static");
 const LIB = "F:/Files/Music/Samples/bt25_ultimatesfxforgames_softwarebundle";
 const OUT = "public/sfx/boss";
-const UI = "Ui Clicks/FL_GFX_UI_Click_";
 const SW = "Medieval Fighting/FL_GFX_Medieval_Fighting_";
 const MON = "Monsters, Boss & Zombies/FL_GFX_Voice_Monster_";
 const BIT = "8-Bit SFX/FL_GFX_8Bit_Sfx_";
 // group: [max seconds, volume dB tweak, sources]
 const PICKS = {
-  pick: [0.5, 0, ["02"].map((n) => `${UI}${n}.wav`)],
+  pick: [0.6, 0, ["Doors/FL_GFX_Home_Fx_Door_Smack_01.wav"]],
   start: [2.2, -2, ["Orchestral Braams/FL_GFX_Orchestral_Braams_01_Cm.wav", "Orchestral Braams/FL_GFX_Orchestral_Braams_01_D#m.wav",
     "1984 Retro Music Production Bundle/Function Loops - Retrowave/One_Shots/Fx/FL_SKY_100_Fx_Riser_Start_C.wav"]],
   hit: [0.6, 0, ["01", "02", "03", "04", "05", "06", "07", "08"].map((n) => `${SW}Sword_${n}.wav`)],
