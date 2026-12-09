@@ -22,9 +22,11 @@ import { bossFor, canFight, dayNumber, LOADOUT, notes as bossNotes } from "./bos
 import { DailyBoss, playedToday, type BossHint } from "./boss/DailyBoss.tsx";
 import { play as playSfx } from "./boss/sfx.ts";
 
-/** ?boss=N opens that day's boss. One day ahead is allowed: a friend in a later timezone may already be there. */
+/** ?boss=N opens that day's boss, ?boss=today today's. One day ahead is allowed: a friend in a later timezone may already be there. */
 function readBossDay(): number | null {
-  const n = Number(new URLSearchParams(window.location.search).get("boss"));
+  const raw = new URLSearchParams(window.location.search).get("boss");
+  if (raw === "today") return dayNumber(); // evergreen link for posts
+  const n = Number(raw);
   return Number.isInteger(n) && n >= 1 ? Math.min(n, dayNumber() + 1) : null;
 }
 
