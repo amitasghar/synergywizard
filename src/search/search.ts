@@ -20,6 +20,10 @@ export const emptyFilters = (): Filters => ({ kinds: [], effects: [], damage: []
 export function parseQuery(query: string): { text: string; exclude: string[] } {
   const exclude: string[] = [];
   const text = query
+    .replace(NEGATION, (_, lead: string, word?: string, plural?: string) => {
+      exclude.push(stem((word ?? plural ?? "").toLowerCase()));
+      return lead;
+    })
     .replace(/(^|\s)-(?:"([^"]*)"?|(\S+))/g, (_, lead: string, phrase?: string, word?: string) => {
       exclude.push(phrase ?? word ?? "");
       return lead;
@@ -28,6 +32,9 @@ export function parseQuery(query: string): { text: string; exclude: string[] } {
     .trim();
   return { text, exclude };
 }
+
+// "consume ignite without minions", "curses but not marks". "no" is left alone: "no cooldown" asks for something.
+const NEGATION = /(\S\s+)(?:(?:without|except|excluding|but not|not)\s+(?:any\s+|the\s+)?([a-z][a-z']+)|no\s+([a-z]+[^s\W]s))(?=\s|$)/gi;
 
 const hideCache = new Map<string, RegExp>();
 
@@ -51,6 +58,8 @@ export interface SearchIndex {
   names: string[];
   /** Per entity: the name, each sentence of the description and each stat line, lower-cased. */
   segments: string[][];
+  /** Every word of 4+ letters in the data, with how many entries use it: the dictionary typos are corrected against. */
+  vocab: Map<string, number>;
 }
 
 export interface Hit {
@@ -59,19 +68,22 @@ export interface Hit {
 }
 
 const STOPWORDS = new Set(
-  "a an and any are as at be by can for from give gives how i if in is it me my of on or so that the there this to what when which will with you your get have has do does few some lot lots skill skills gem gems support supports passive passives node nodes effect effects thing things anything something".split(
+  "a an and any are as at be by can for from give gives how i if in is it me my of on or so that the there this to what when which will with you your get have has do does few some lot lots skill skills gem gems support supports passive passives node nodes thing things anything something stuff what whats which who where why there here their them they these those its also just really very most much many am im into than then would should could need want like best good way ways work works working build builds did was were been being about".split(
     " ",
   ),
 );
 
 const KIND_WORDS: [RegExp, EntityKind[]][] = [
-  [/\b(skills?|gems?|spells?|attacks?)\b/, ["skill", "spirit"]],
+  [/\b(skills?|(?<!support )gems?|spells?|attacks?)\b/, ["skill", "spirit"]],
   [/\bsupports?\b/, ["support"]],
   [/\b(passives?|nodes?|notables?|tree)\b/, ["notable", "keystone", "passive"]],
   [/\bkeystones?\b/, ["keystone"]],
   [/\bascendanc\w*\b/, ["ascendancy"]],
   [/\b(uniques?|items?|gear|equipment)\b/, ["unique"]],
 ];
+
+// "attack speed" and "spell damage" trip KIND_WORDS without asking for a kind; these words do ask.
+const NAMES_KIND = /\b(skills?|gems?|supports?|passives?|nodes?|notables?|keystones?|uniques?|items?|ascendanc\w*)\b/;
 
 // Item slots a player might name → unique item classes (stored lower-cased in tags).
 const CLASS_WORDS: [RegExp, string[]][] = [
@@ -102,6 +114,11 @@ const CUTOFF = 0.3;
 // and sits close in meaning ("Ignite Magnitude" for "consume ignite" is about 0.5 ahead on similarity alone).
 const TOGETHER = 0.7;
 const TOGETHER_MAX_WORDS = 3;
+// Four or five words still count, but only side by side.
+const TOGETHER_MAX_WORDS_TIGHT = 5;
+// The player typed "skills" / "supports" / "passives": that kind leads, and so do entries carrying the named gem tag or weapon.
+const KIND_NAMED_BOOST = 0.35;
+const FIELD_BOOST = 0.3;
 
 export function buildIndex(dataset: Dataset, vectors: Int8Array | null): SearchIndex {
   const haystacks = dataset.entities.map((e) =>
@@ -110,13 +127,20 @@ export function buildIndex(dataset: Dataset, vectors: Int8Array | null): SearchI
   const segments = dataset.entities.map((e) =>
     [e.name, ...e.text.split(/(?<=[.!?])\s+|\n/), ...e.stats].map((s) => s.toLowerCase()).filter(Boolean),
   );
-  return { dataset, vectors, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments };
+  const vocab = new Map<string, number>();
+  for (const hay of haystacks) for (const w of new Set(hay.split(/[^a-z]+/))) if (w.length >= 4) vocab.set(w, (vocab.get(w) ?? 0) + 1);
+  return { dataset, vectors, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab };
 }
+
+// "effects that consume ignite": the noun in front of "that" names nothing. "curse effect" keeps its word.
+const FILLER_NOUN = /\b(?:effects?|ways?|sources?|options?)\s+(?=(?:that|which|to|of|for)\b)/g;
 
 export function tokenize(query: string): string[] {
   return query
     .toLowerCase()
-    .split(/[^a-z0-9%+']+/)
+    .replace(FILLER_NOUN, "")
+    .replace(PLAYER_RE, (w) => PLAYER_WORDS[w])
+    .split(/[^a-z0-9%+'|]+/)
     .filter((t) => t.length > 1 && !STOPWORDS.has(t));
 }
 
@@ -125,11 +149,43 @@ const WORD_FORMS: Record<string, string> = { freeze: "fr(?:eez|oze)", frozen: "f
 
 /** "consumes" / "consuming" / "consumed" → "consum", so any form of a word finds the others. Never shorter than 4 letters. */
 export function stem(token: string): string {
-  for (const suffix of ["ing", "ies", "es", "ed", "s", "e"]) {
+  for (const suffix of ["ing", "ies", "es", "ed", "s", "e", "y"]) {
     if (token.endsWith(suffix) && token.length - suffix.length >= 4) return token.slice(0, -suffix.length);
   }
   return token;
 }
+
+// What players type → the game's wording. A value with spaces becomes several words; "a|b" is one word with alternatives.
+// Applied to the query before it is split into words; two-word keys are tried first.
+export const PLAYER_WORDS: Record<string, string> = {
+  // abbreviations
+  es: "energy shield", hp: "life", health: "life", mp: "mana", ms: "movement speed", "move speed": "movement speed", "movespeed": "movement speed",
+  cdr: "cooldown recovery", cd: "cooldown", dot: "damage over time", dots: "damage over time", aoe: "area", res: "resistance", resist: "resistance", resists: "resistance",
+  pen: "penetrate", crit: "critical", crits: "critical", proj: "projectile", projs: "projectile", phys: "physical", regen: "regeneration", mf: "rarity", "magic find": "rarity",
+  atk: "attack", aps: "attack speed", acc: "accuracy", eva: "evasion", str: "strength", dex: "dexterity", int: "intelligence", ele: "elemental", cc: "stun|freeze|slow|immobilis|pin|daze",
+  ci: "chaos inoculation", mom: "mind over matter", eb: "eldritch battery", ww: "whirlwind", nades: "grenade", nade: "grenade", multi: "damage bonus",
+  // spelling
+  armor: "armour", channeling: "channelling", channeled: "channelled", immobilize: "immobilise", immobilized: "immobilised", scepter: "sceptre", "war cry": "warcry", defense: "defence", defenses: "defences",
+  // player verbs
+  "use up": "consume", "uses up": "consume", "using up": "consume", spend: "spend|consume|expend", spends: "spend|consume|expend", spending: "spend|consume|expend", eat: "consume", eats: "consume", pop: "consume|explode|detonate",
+  "blow up": "explode|detonate", "blows up": "explode|detonate", detonate: "detonate|explode|consume", detonates: "detonate|explode|consume",
+  generate: "generate|gain|grant", generates: "generate|gain|grant", "gives me": "gain|grant|generate", "give me": "gain|grant|generate",
+  apply: "apply|inflict", applies: "apply|inflict", inflict: "inflict|apply", inflicts: "inflict|apply", proc: "trigger", procs: "trigger",
+  spawn: "create|summon|raise", spawns: "create|summon|raise", summon: "summon|raise|create", summons: "minion", pets: "minion|companion", pet: "companion|minion",
+  immune: "immune|cannot|unaffected", immunity: "immune|cannot|unaffected", "can't": "cannot", cant: "cannot", avoid: "avoid|cannot|immune|unaffected",
+  "scales with": "per", "scaling with": "per", "for each": "per", "get rid of": "remove|lose", gain: "gain|grant|generate|recover", gains: "gain|grant|generate|recover", gaining: "gain|grant|generate|recover", vs: "against", versus: "against", conversion: "convert", "turn into": "convert", cleanse: "remove",
+  // player nouns
+  hex: "curse", hexes: "curse", burn: "ignite|burn", burning: "ignite|burn", shout: "warcry", shouts: "warcry", "dead body": "corpse", "dead bodies": "corpse", bodies: "corpse",
+  "standing still": "stationary", "life steal": "leech", lifesteal: "leech", heal: "heal|recover|regenerate|leech", heals: "heal|recover|regenerate|leech", healing: "heal|recover|regenerate|leech",
+  longer: "longer|duration", stronger: "stronger|magnitude|effect", trap: "trap|hazard", traps: "trap|hazard", transform: "shapeshift",
+};
+const PLAYER_KEYS = Object.keys(PLAYER_WORDS).sort((a, b) => b.length - a.length);
+const PLAYER_RE = new RegExp(`\\b(?:${PLAYER_KEYS.join("|")})\\b`, "g");
+
+/** Words that ask for "more of it" without naming a mechanic; a sentence need not contain them to count as a match. */
+const OPTIONAL = new Set("more increased increase increases additional bonus better higher bigger".split(" "));
+
+const GENERIC_OBJECT = /^(?:enem|target|monster|mobs?|foes?)$/;
 
 interface Term {
   stem: string;
@@ -137,18 +193,55 @@ interface Term {
   re: RegExp;
   /** Matches one whole word from its start. */
   start: RegExp;
+  optional: boolean;
 }
 
-function buildTerms(tokens: string[]): Term[] {
+const sourceOf = (word: string) => WORD_FORMS[word] ?? WORD_FORMS[word.replace(/s$/, "")] ?? stem(word);
+
+/** A word no entry contains is probably a typo: take the most used data word one slip away from it. */
+function correct(index: SearchIndex, word: string): string {
+  if (word.length < 4 || /\d/.test(word)) return word;
+  let best = word;
+  let bestCount = 0;
+  for (const [cand, count] of index.vocab) {
+    if (count <= bestCount || cand[0] !== word[0] || Math.abs(cand.length - word.length) > 1) continue;
+    if (oneSlipApart(word, cand)) {
+      best = cand;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+/** One letter added, dropped, changed, or two neighbours swapped. */
+function oneSlipApart(a: string, b: string): boolean {
+  if (a.length > b.length) [a, b] = [b, a];
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  return a.slice(i) === b.slice(i + 1);
+}
+
+function buildTerms(index: SearchIndex, tokens: string[]): Term[] {
   const terms = new Map<string, Term>();
   for (const token of tokens) {
-    const clean = token.replace(/[^a-z0-9]/g, "");
-    const s = stem(clean);
-    if (!s || terms.has(s)) continue;
-    const src = WORD_FORMS[clean] ?? WORD_FORMS[clean.replace(/s$/, "")] ?? s;
-    terms.set(s, { stem: s, re: new RegExp(`\\b${src}`), start: new RegExp(`^${src}`) });
+    let alts = token.split("|").map((w) => w.replace(/[^a-z0-9]/g, "")).filter(Boolean);
+    if (!alts.length) continue;
+    let src = alts.map(sourceOf).join("|");
+    if (alts.length === 1 && !index.haystacks.some((h) => new RegExp(`\\b${src}`).test(h))) {
+      alts = [correct(index, alts[0])];
+      src = sourceOf(alts[0]);
+    }
+    const s = stem(alts[0]);
+    if (terms.has(s)) continue;
+    const group = alts.length > 1 ? `(?:${src})` : src;
+    terms.set(s, { stem: s, re: new RegExp(`\\b${group}`), start: new RegExp(`^${group}`), optional: alts.some((w) => OPTIONAL.has(w)) });
   }
-  return [...terms.values()];
+  const list = [...terms.values()];
+  // "consumes ignite on enemies": with two words that name the mechanic, the enemies need no mention. "slow enemies" keeps both.
+  const generic = list.filter((t) => GENERIC_OBJECT.test(t.stem));
+  if (list.filter((t) => !t.optional).length - generic.length >= 2) for (const t of generic) t.optional = true;
+  return list;
 }
 
 /** 1 when the query's words sit next to each other in `seg`, falling to 0.7 as other words come between them. */
@@ -169,13 +262,18 @@ function tightness(seg: string, terms: Term[]): number {
  * "Consumes Freeze, Shock and Ignite", not an entry that says "consume" in one place and "ignite" in
  * another, and not one that merely has "Ignite" in its name.
  */
-function togetherScore(index: SearchIndex, i: number, terms: Term[]): number {
-  if (terms.length < 2 || terms.length > TOGETHER_MAX_WORDS) return 0;
+function togetherScore(index: SearchIndex, i: number, all: Term[]): number {
+  const terms = all.filter((t) => !t.optional);
+  if (terms.length < 2 || terms.length > TOGETHER_MAX_WORDS_TIGHT) return 0;
   const hay = index.haystacks[i];
   if (!terms.every((t) => t.re.test(hay))) return 0;
   let best = 0;
   for (const seg of index.segments[i]) {
-    if (terms.every((t) => t.re.test(seg))) best = Math.max(best, tightness(seg, terms));
+    if (!terms.every((t) => t.re.test(seg))) continue;
+    const tight = tightness(seg, terms);
+    // Four or five words only count when they sit side by side: "Fire a Projectile ... damage over time" is not fire damage over time.
+    if (terms.length > TOGETHER_MAX_WORDS && tight < 1) continue;
+    best = Math.max(best, tight);
   }
   return best;
 }
@@ -198,7 +296,7 @@ function keywordScore(index: SearchIndex, i: number, terms: Term[], phrase: stri
   const hay = index.haystacks[i];
   let s = 0;
   for (const t of terms) {
-    if (name.includes(t.stem)) s += 3;
+    if (name.includes(t.stem) || t.re.test(name)) s += 3;
     else if (t.re.test(hay)) s += 1;
   }
   if (phrase.length > 2 && name.includes(phrase)) s += 6;
@@ -226,7 +324,11 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const { text: query, exclude } = parseQuery(raw);
   const filters = exclude.length ? { ...f, hide: [...f.hide, ...exclude] } : f;
   const phrase = query.trim().toLowerCase();
-  const terms = buildTerms(tokenize(query));
+  const terms = buildTerms(index, tokenize(query));
+  const need = terms.filter((t) => !t.optional);
+  // Gem tags and weapon types are fields, not prose: "warcry skills", "crossbow attacks".
+  const namesKind = NAMES_KIND.test(phrase);
+  const fieldTerms = namesKind ? need : [];
   const wantEffects = effectsForQuery(query);
   const wantKinds = KIND_WORDS.filter(([re]) => re.test(phrase)).flatMap(([, k]) => k);
   const wantTags = TAG_WORDS.filter(([re]) => re.test(phrase)).flatMap(([, t]) => t);
@@ -236,6 +338,7 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const hits: Hit[] = [];
   // Best score before the together boost: the cutoff hangs off this, so a couple of boosted entries can't cut the list short.
   let bestPlain = -Infinity;
+  const literal = new Set<Entity>();
   for (let i = 0; i < entities.length; i++) {
     const e = entities[i];
     if (!matchesFilters(e, filters)) continue;
@@ -246,7 +349,8 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
     const kw = keywordScore(index, i, terms, phrase);
     const matched = wantEffects.filter((x) => e.effects.includes(x)).length;
     const effectBoost = matched * 0.12 + (wantEffects.length > 1 && matched === wantEffects.length ? 0.1 : 0);
-    const kindBoost = wantKinds.length && wantKinds.includes(e.kind) ? 0.08 : 0;
+    const kindBoost = wantKinds.length && wantKinds.includes(e.kind) ? (namesKind ? KIND_NAMED_BOOST : 0.08) : 0;
+    const fieldBoost = fieldTerms.length && e.kind !== "unique" && fieldTerms.some((t) => e.tags.some((tag) => t.start.test(tag)) || e.weapons.some((w) => t.start.test(w))) ? FIELD_BOOST : 0;
     const tagBoost = wantTags.some((t) => e.tags.includes(t)) ? 0.06 : 0;
     // Naming a slot ("boots") means items, and the right slot leads.
     const classBoost = e.kind === "unique" && wantClasses.length ? (wantClasses.some((c) => e.tags.includes(c)) ? 0.2 : 0.05) : 0;
@@ -258,18 +362,21 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
       // Keyword hits are capped so one exact name match can't push every meaning-match below the cutoff;
       // an exact name still wins outright.
       const kwPart = 0.3 * Math.min(kw, 1) + (index.names[i] === phrase ? 1 : 0);
-      score = cosine(index.vectors!, i, dims, queryVector!) + kwPart + effectBoost + kindBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
+      score = cosine(index.vectors!, i, dims, queryVector!) + kwPart + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
     } else {
       if (kw === 0 && matched === 0) continue;
-      score = kw + effectBoost + kindBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
+      score = kw + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
     }
+    // Literal matches are never cut: every word of the query that names something is in the entry.
+    if (need.length && need.every((t) => t.re.test(index.haystacks[i]))) literal.add(e);
     hits.push({ entity: e, score });
-    bestPlain = Math.max(bestPlain, score - togetherBoost);
+    // The exact-name bonus is left out as well, or one exact hit would cut everything else down to MIN_RESULTS.
+    bestPlain = Math.max(bestPlain, score - togetherBoost - (semantic && index.names[i] === phrase ? 1 : 0));
   }
   if (!phrase) return { hits: hits.slice(0, limit), total: hits.length };
   hits.sort((a, b) => b.score - a.score);
   // Similarity is never zero, so without a cutoff every entity would "match". Keep anything close to
   // the best score, and always offer a reasonable list.
-  const relevant = semantic && hits.length ? hits.filter((h, n) => n < MIN_RESULTS || h.score >= bestPlain - CUTOFF) : hits;
+  const relevant = semantic && hits.length ? hits.filter((h, n) => n < MIN_RESULTS || h.score >= bestPlain - CUTOFF || literal.has(h.entity)) : hits;
   return { hits: relevant.slice(0, limit), total: relevant.length };
 }

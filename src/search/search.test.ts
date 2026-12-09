@@ -165,3 +165,76 @@ describe("words that belong together", () => {
     expect(res.total).toBe(31);
   });
 });
+
+describe("player wording", () => {
+  const entities = [
+    entity({ name: "Ignite Magnitude", kind: "passive", stats: ["15% increased Magnitude of Ignite you inflict"] }),
+    entity({ name: "Elemental Sundering", weapons: ["spear"], tags: ["attack"], text: "Emit a pulse that Consumes Freeze, Shock and Ignite on nearby enemies." }),
+    entity({ name: "His Winnowing Flame", tags: ["spell"], text: "Conjure a scythe, dealing Fire damage and Consuming Ignite to create pillars of flame." }),
+    entity({ name: "Flame Pillar", kind: "support", text: "Supported Skills Consume Ignite on Hit to create pillars of flame. Does not modify the Skills of Minions." }),
+    entity({ name: "Barrage", tags: ["attack"], text: "Consumes your Frenzy Charges on use to add additional repeats." }),
+    entity({ name: "Convalescence", kind: "notable", stats: ["30% faster start of Energy Shield Recharge"] }),
+    entity({ name: "Shield Wall", text: "Raise a wall of shields that blocks." }),
+    entity({ name: "Armour Break", kind: "support", text: "Supported Attacks Break Armour." }),
+    entity({ name: "Infernal Cry", tags: ["warcry"], text: "Perform a cry that empowers your next attacks." }),
+    entity({ name: "Warcry Speed", kind: "passive", stats: ["16% increased Warcry Speed"] }),
+    entity({ name: "Ice Shot", text: "Fire an arrow.", stats: ["Converts 60% of Physical Damage to Cold Damage"] }),
+    entity({ name: "Cold Damage", kind: "passive", stats: ["12% increased Cold Damage"] }),
+  ];
+  const data: Dataset = { ...dataset, entities };
+  const idx = buildIndex(data, null);
+  const names = (query: string) => search(idx, { query, filters: emptyFilters() }).hits.map((h) => h.entity.name);
+
+  it("reads without / not / no <plural> as exclusions", () => {
+    expect(parseQuery("consume ignite without minions")).toEqual({ text: "consume ignite", exclude: ["minion"] });
+    expect(parseQuery("curses but not marks")).toEqual({ text: "curses", exclude: ["mark"] });
+    expect(parseQuery("consume ignite no attacks")).toEqual({ text: "consume ignite", exclude: ["attack"] });
+    expect(parseQuery("skills with no cooldown")).toEqual({ text: "skills with no cooldown", exclude: [] }); // asks for something
+    expect(parseQuery("not moving")).toEqual({ text: "not moving", exclude: [] });
+    expect(names("consume ignite without minions")).not.toContain("Flame Pillar");
+    expect(names("consume ignite without minions").slice(0, 2).sort()).toEqual(["Elemental Sundering", "His Winnowing Flame"]);
+  });
+
+  it("knows abbreviations, US spelling and player verbs", () => {
+    expect(names("es recharge")[0]).toBe("Convalescence");
+    expect(names("armor break")[0]).toBe("Armour Break");
+    expect(names("use up frenzy charges")[0]).toBe("Barrage");
+    expect(names("spend ignite").slice(0, 3).sort()).toEqual(["Elemental Sundering", "Flame Pillar", "His Winnowing Flame"]);
+  });
+
+  it("corrects a typo against the words in the data", () => {
+    expect(names("consume iginte").slice(0, 3).sort()).toEqual(["Elemental Sundering", "Flame Pillar", "His Winnowing Flame"]);
+    expect(names("cosnume ignite").slice(0, 3).sort()).toEqual(["Elemental Sundering", "Flame Pillar", "His Winnowing Flame"]);
+  });
+
+  it("does not need generic words in the sentence", () => {
+    for (const q of ["is there anything that consumes ignite on enemies", "more ways to consume ignite", "effects that consume ignite"]) {
+      expect(names(q).slice(0, 3).sort(), q).toEqual(["Elemental Sundering", "Flame Pillar", "His Winnowing Flame"]);
+    }
+    expect(names("curse effect")).toEqual(names("effect curse")); // "effect" is still a word of its own
+  });
+
+  it("puts the named kind and gem tag first", () => {
+    // Semantic mode, with the passive closer in meaning (0.65) than the skill (0.3), as on the live data.
+    const vectors = new Int8Array(entities.flatMap((e) => (e.name === "Warcry Speed" ? [83, 96] : [40, 120])));
+    const hits = search(buildIndex(data, vectors), { query: "warcry skills", filters: emptyFilters(), queryVector: [1, 0] }).hits.map((h) => h.entity.name);
+    expect(hits[0]).toBe("Infernal Cry");
+    expect(names("spear skills")[0]).toBe("Elemental Sundering");
+  });
+
+  it("counts four or five words only when they sit side by side", () => {
+    expect(names("physical damage converted to cold")[0]).toBe("Ice Shot");
+  });
+
+  it("never cuts an entry that holds every word, even behind an exact name match", () => {
+    const many = [entity({ name: "Ignite" }), ...Array.from({ length: 30 }, (_, n) => entity({ name: `Burner ${n}`, id: `burner-${n}`, text: "Chance to Ignite enemies." }))];
+    const vecs = new Int8Array([127, 0, ...Array.from({ length: 30 }, () => [0, 127]).flat()]);
+    const res = search(buildIndex({ ...dataset, entities: many }, vecs), { query: "ignite", filters: emptyFilters(), queryVector: [1, 0] });
+    expect(res.hits[0].entity.name).toBe("Ignite");
+    expect(res.total).toBe(31);
+  });
+
+  it("stems -y like -ies", () => {
+    expect([stem("enemy"), stem("enemies"), stem("warcry"), stem("warcries")]).toEqual(["enem", "enem", "warcr", "warcr"]);
+  });
+});
