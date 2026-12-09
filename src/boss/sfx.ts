@@ -1,7 +1,7 @@
 // Daily Boss sounds (public/sfx/boss/, made by scripts/boss-sfx.mjs). Each sound has a few variants and one is
 // picked at random; files are fetched only when first played. Mute is remembered.
 const KEY = "sw.bossMuted";
-const COUNTS = { pick: 4, start: 3, hit: 8, club: 5, bossdie: 2, youdie: 3, coin: 2, crown: 1 } as const;
+const COUNTS = { pick: 1, start: 3, hit: 8, club: 5, bossdie: 2, youdie: 3, coin: 2, crown: 1 } as const;
 export type Sfx = keyof typeof COUNTS;
 const cache = new Map<string, HTMLAudioElement>();
 
