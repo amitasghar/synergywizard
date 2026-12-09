@@ -25,9 +25,11 @@ interface CardProps {
   since?: string;
   saved?: boolean;
   onToggleSave?: () => void;
+  /** Daily Boss is open and this is a skill: what it does in today's fight, and the add button. */
+  boss?: { notes: { text: string; good: boolean }[]; picked: boolean; full: boolean; onToggle: () => void };
 }
 
-export function ResultCard({ entity, since, saved, onToggleSave }: CardProps): React.ReactElement {
+export function ResultCard({ entity, since, saved, onToggleSave, boss }: CardProps): React.ReactElement {
   const [open, setOpen] = useState(false);
   const kind = KIND_STYLE[entity.kind];
   const hiddenStats = entity.stats.length - PREVIEW_STATS;
@@ -118,6 +120,18 @@ export function ResultCard({ entity, since, saved, onToggleSave }: CardProps): R
         ))}
         <span className="hidden sm:block sm:ml-auto">{links}</span>
       </header>
+      {boss && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <button type="button" className="ext-btn boss-add" aria-pressed={boss.picked} disabled={!boss.picked && boss.full} onClick={boss.onToggle}>
+            {boss.picked ? "✓ In fight (remove)" : boss.full ? "Fight is full" : "⚔ Add to fight"}
+          </button>
+          {boss.notes.map((n) => (
+            <span key={n.text} className="font-ui text-[11px] border border-black px-1.5 py-px" style={{ background: n.good ? "#c8f7c5" : "#ffd0d0" }}>
+              {n.text}
+            </span>
+          ))}
+        </div>
+      )}
       {meta.length > 0 && <div className="text-[12px] text-[#555] mt-1 font-ui">{meta.join(" · ")}</div>}
       {text && <p className="text-[14px] text-ink mt-1.5 mb-0 leading-[1.5]">{text}</p>}
       {stats.length > 0 && (

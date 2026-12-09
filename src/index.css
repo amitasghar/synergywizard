@@ -110,6 +110,25 @@ body, .window, button, input, textarea, select, option, label, legend, table, .t
 @keyframes hp-arm-l { 0% { transform: rotate(160deg); } 100% { transform: rotate(20deg); } }
 @keyframes hp-arm-r { 0% { transform: rotate(-20deg); } 100% { transform: rotate(-160deg); } }
 @keyframes hp-leg { 0% { transform: rotate(-12deg); } 100% { transform: rotate(8deg); } }
+/* Daily Boss */
+.boss-arena { width: 128px; height: 128px; display: grid; place-items: center; background: radial-gradient(circle at 50% 60%, #3a1030 0%, #120318 70%); border: 2px solid #000; box-shadow: inset 1px 1px #808080; }
+.boss-sprite { animation: boss-bob 0.8s steps(2) infinite; filter: drop-shadow(2px 3px 0 rgba(0, 0, 0, 0.6)); }
+.boss-hit .boss-sprite { animation: boss-shake 0.18s linear infinite; }
+.boss-dead .boss-sprite { animation: none; filter: grayscale(1) brightness(0.6); transform: rotate(90deg) translateX(18px); transition: transform 0.3s, filter 0.3s; }
+.boss-hp { width: 128px; height: 12px; background: #400; border: 2px solid #000; }
+.boss-hp > div { height: 100%; background: linear-gradient(#ff4d4d, #b00000); transition: width 0.4s steps(6); }
+.boss-slot { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 36px; padding: 2px 4px 2px 8px; background: #fff; font-family: var(--ui); font-size: 13px; font-weight: bold; box-shadow: inset -1px -1px #fff, inset 1px 1px grey, inset -2px -2px #dfdfdf, inset 2px 2px #0a0a0a; min-width: 0; }
+.boss-slot-x.boss-slot-x { min-width: 28px; width: 28px; min-height: 28px; height: 28px; padding: 0; flex-shrink: 0; }
+.btn-play:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+.boss-add[aria-pressed="true"] { background: #c8f7c5; }
+.boss-btn { background: #ffe600; font-weight: bold; }
+.boss-promo { padding: 8px 10px; background: #fff7b0; border: 2px dashed #b8860b; }
+.boss-bar { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 40; padding: 8px 14px; font-weight: bold; background: #ffe600; border: 2px solid #000; box-shadow: 3px 3px 0 #000; white-space: nowrap; }
+@keyframes boss-bob { from { transform: translateY(0); } to { transform: translateY(-4px); } }
+@keyframes boss-shake { 0% { transform: translate(0, 0); } 25% { transform: translate(-3px, 1px); } 50% { transform: translate(3px, -1px); } 75% { transform: translate(-2px, -1px); } 100% { transform: translate(0, 0); } }
+@media (prefers-reduced-motion: reduce) {
+  .boss-sprite, .boss-hit .boss-sprite { animation: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .hotpants, .hotpants * { animation: none !important; }
 }

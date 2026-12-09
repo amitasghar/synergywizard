@@ -17,6 +17,14 @@ import { readSharedList, useSaved } from "./saved/saved.ts";
 import { WhatsNew } from "./ui/WhatsNew.tsx";
 import { HotpantsDancer } from "./ui/HotpantsDancer.tsx";
 import { LATEST_NEWS } from "./data/whatsnew.ts";
+import { bossFor, canFight, dayNumber, LOADOUT, notes as bossNotes } from "./boss/boss.ts";
+import { DailyBoss, playedToday } from "./boss/DailyBoss.tsx";
+
+/** ?boss=N opens that day's boss (never a future one). */
+function readBossDay(): number | null {
+  const n = Number(new URLSearchParams(window.location.search).get("boss"));
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, dayNumber()) : null;
+}
 
 const FEEDBACK_URL = "https://90sgamer.com/games/synergy-wizard/#feedback";
 /** The feedback form's "Where?" box starts with the page the visitor was on (their search, filters, list). */
@@ -67,6 +75,34 @@ export default function App(): React.ReactElement {
   const { status: modelStatus, embed } = useEmbedder();
   const debounced = useDebouncedValue(query, 300);
   const searchRef = useRef<HTMLInputElement>(null);
+  const [bossDay, setBossDay] = useState<number | null>(readBossDay);
+  const [picks, setPicks] = useState<string[]>([]);
+  const [bossNew, setBossNew] = useState(() => !playedToday());
+  const boss = useMemo(() => (bossDay ? bossFor(bossDay) : null), [bossDay]);
+
+  function openBoss(source: string): void {
+    track("boss_open", { source });
+    setBossDay(dayNumber());
+    setBossNew(false);
+    setNewsOpen(false);
+    window.setTimeout(() => document.getElementById("daily-boss")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+  function togglePick(id: string): void {
+    setPicks((cur) => {
+      if (cur.includes(id)) return cur.filter((x) => x !== id);
+      if (cur.length >= LOADOUT) return cur;
+      track("boss_pick", { id });
+      return [...cur, id];
+    });
+  }
+  function bossHint(h: { label: string; query?: string; effect?: string; damage?: string }): void {
+    track("boss_hint", { hint: h.label });
+    setQuery(h.query ?? "");
+    setFilters({ ...emptyFilters(), kinds: ["skill", "spirit"], effects: h.effect ? [h.effect] : [], damage: h.damage ? [h.damage] : [] });
+    setBrowse(true);
+    setView("search");
+    window.setTimeout(() => searchRef.current?.closest("section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
 
   // Clears the typed words (and -word exclusions) but keeps filters, which have their own "Clear filters".
   function clearSearch(): void {
@@ -121,6 +157,8 @@ export default function App(): React.ReactElement {
     modelStatus === "ready" ? "Smart search" : modelStatus === "loading" ? "Loading smart search…" : modelStatus === "error" ? "Keyword search" : "";
   const dataset = data.status === "ready" ? data.index.dataset : null;
   const byId = useMemo(() => new Map((dataset?.entities ?? []).map((e) => [e.id, e])), [dataset]);
+  const fightPool = useMemo(() => (dataset?.entities ?? []).filter(canFight), [dataset]);
+  const pickedSkills = picks.map((id) => byId.get(id)).filter((e) => !!e);
 
   function markNewsSeen(): void {
     setNewsSeen(LATEST_NEWS);
@@ -188,6 +226,10 @@ export default function App(): React.ReactElement {
                 Updated {formatDate(dataset.sourceUpdated)} · {dataset.entities.length.toLocaleString()} entries
               </span>
               <span className="flex flex-wrap gap-1.5">
+              <button type="button" className="ext-btn boss-btn" onClick={() => openBoss("header")}>
+                ⚔️ Daily Boss
+                {bossNew && <span className="tag ml-1.5" style={{ background: "#ff4d4d", color: "#fff", padding: "0 4px", fontSize: 10 }}>NEW</span>}
+              </button>
               <button type="button" className="ext-btn" aria-expanded={newsOpen} aria-controls="whats-new" onClick={toggleNews}>
                 📰 What's new
                 {hasNews && <span className="tag ml-1.5" style={{ background: "#ff4d4d", color: "#fff", padding: "0 4px", fontSize: 10 }}>NEW</span>}
@@ -222,6 +264,18 @@ export default function App(): React.ReactElement {
               Send feedback
             </a>
           }
+        />
+      )}
+
+      {boss && dataset && (
+        <DailyBoss
+          boss={boss}
+          picks={pickedSkills}
+          pool={fightPool}
+          onRemove={togglePick}
+          onClear={() => setPicks([])}
+          onHint={bossHint}
+          onClose={() => setBossDay(null)}
         />
       )}
 
@@ -350,6 +404,10 @@ export default function App(): React.ReactElement {
               )}
               {view === "search" && welcome && (
                 <div className="px-4 py-5 font-prose text-[14px] leading-[1.6]">
+                  <p className="mt-0 mb-3 boss-promo">
+                    <b>New: ⚔️ Daily Boss.</b> A new boss every day. Find 4 skills that counter it and share your kill time.{" "}
+                    <button type="button" className="ext-btn" onClick={() => openBoss("welcome")}>Fight today's boss</button>
+                  </p>
                   <p className="mt-0 mb-2 text-[16px] font-bold text-navy">Describe what your build needs, and get the gems, passives and uniques that do it.</p>
                   <ul className="m-0 pl-5 space-y-1">
                     <li>
@@ -374,6 +432,11 @@ export default function App(): React.ReactElement {
                     since={dataset?.baseline}
                     saved={saved.has(h.entity.id)}
                     onToggleSave={() => saved.toggle(h.entity.id)}
+                    boss={
+                      boss && canFight(h.entity)
+                        ? { notes: bossNotes(boss, h.entity), picked: picks.includes(h.entity.id), full: picks.length >= LOADOUT, onToggle: () => togglePick(h.entity.id) }
+                        : undefined
+                    }
                   />
                 );
                 return i === 4 && adConfig?.inlineSlot
@@ -458,6 +521,11 @@ export default function App(): React.ReactElement {
           Cookie settings
         </button>
       </footer>
+      {boss && picks.length > 0 && !consentOpen && (
+        <button type="button" className="boss-bar md:hidden" onClick={() => document.getElementById("daily-boss")?.scrollIntoView({ behavior: "smooth" })}>
+          ⚔️ {picks.length}/{LOADOUT} picked · {picks.length === LOADOUT ? "Go fight ▲" : "back to boss ▲"}
+        </button>
+      )}
       <HotpantsDancer query={debounced} />
       <ConsentBar open={consentOpen} onClose={() => setConsentOpen(false)} />
     </div>
