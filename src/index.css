@@ -112,10 +112,11 @@ body, .window, button, input, textarea, select, option, label, legend, table, .t
 @keyframes hp-arm-r { 0% { transform: rotate(-20deg); } 100% { transform: rotate(-160deg); } }
 @keyframes hp-leg { 0% { transform: rotate(-12deg); } 100% { transform: rotate(8deg); } }
 /* Daily Boss */
-.boss-arena { width: 128px; height: 128px; display: grid; place-items: center; background: radial-gradient(circle at 50% 60%, #3a1030 0%, #120318 70%); border: 2px solid #000; box-shadow: inset 1px 1px #808080; }
+.boss-arena { width: 128px; height: 128px; overflow: hidden; display: grid; place-items: center; background: radial-gradient(circle at 50% 60%, #3a1030 0%, #120318 70%); border: 2px solid #000; box-shadow: inset 1px 1px #808080; }
 .boss-sprite { animation: boss-bob 0.8s steps(2) infinite; filter: drop-shadow(2px 3px 0 rgba(0, 0, 0, 0.6)); }
 .boss-hit .boss-sprite { animation: boss-shake 0.18s linear infinite; }
-.boss-dead .boss-sprite { animation: none; filter: grayscale(1) brightness(0.6); transform: rotate(90deg) translateX(18px); transition: transform 0.3s, filter 0.3s; }
+.boss-dead .boss-sprite { animation: boss-melt 0.5s steps(4) forwards; filter: grayscale(1) brightness(0.6); transform-origin: 50% 100%; }
+@keyframes boss-melt { from { transform: none; } to { transform: translateY(6px) scale(1.15, 0.3); } }
 .boss-hp { width: 128px; height: 12px; background: #400; border: 2px solid #000; }
 .boss-hp > div { height: 100%; background: linear-gradient(#ff4d4d, #b00000); transition: width 0.4s steps(6); }
 .boss-slot { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 36px; padding: 2px 4px 2px 8px; background: #fff; font-family: var(--ui); font-size: 13px; font-weight: bold; box-shadow: inset -1px -1px #fff, inset 1px 1px grey, inset -2px -2px #dfdfdf, inset 2px 2px #0a0a0a; min-width: 0; }
