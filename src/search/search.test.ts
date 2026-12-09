@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Dataset, Entity } from "../data/types.ts";
 import { effectsForQuery, effectsForText } from "../data/effects.ts";
-import { buildIndex, emptyFilters, parseQuery, search } from "./search.ts";
+import { buildIndex, emptyFilters, parseQuery, search, stem } from "./search.ts";
 import { readUrl, writeUrl } from "./url.ts";
 
 const entity = (over: Partial<Entity>): Entity => ({
@@ -102,5 +102,66 @@ describe("url state", () => {
     const f = { ...emptyFilters(), effects: ["defense", "temporary"], damage: ["cold"], hide: ["energy shield", "minion"] };
     const qs = writeUrl("protect me", f);
     expect(readUrl(qs)).toEqual({ query: "protect me", filters: f });
+  });
+});
+
+describe("words that belong together", () => {
+  // Shaped like the live data: entries named after one query word sit close to the query in meaning,
+  // while the entries that actually do the thing only say so in their description.
+  const entities = [
+    entity({ name: "Ignite Magnitude", kind: "passive", stats: ["15% increased Magnitude of Ignite you inflict"] }),
+    entity({ name: "Cast on Ignite", kind: "spirit", text: "While active, gains Energy when you Ignite enemies and triggers socketed spells." }),
+    entity({ name: "Elemental Sundering", text: "Emit a pulse that Consumes Freeze, Shock and Ignite on nearby enemies. Each Ailment Consumed causes an explosion." }),
+    entity({ name: "His Winnowing Flame", text: "Conjure a scythe, dealing Fire damage to enemies and Consuming Ignite to create pillars of flame." }),
+    entity({ name: "Snap", text: "Consume the elemental energy from a Frozen, Shocked or Ignited enemy, creating an elemental blast." }),
+    entity({ name: "Barrage", text: "Consumes your Frenzy Charges on use to add additional repeats.", stats: ["25% chance to Ignite"] }),
+    entity({ name: "Detonate Dead", text: "Cause a Corpse to violently explode, damaging surrounding enemies." }),
+    entity({ name: "Essence Drain", text: "Fire a Projectile that applies a powerful Chaos damage over time debuff to enemies it hits." }),
+    entity({ name: "Fire Damage", kind: "passive", stats: ["10% increased Fire Damage"] }),
+  ];
+  const consumers = ["Elemental Sundering", "His Winnowing Flame", "Snap"];
+  const data: Dataset = { ...dataset, entities };
+  // As on the live data: the two "Ignite ..." names are about 0.65 similar to the query, the rest 0.2.
+  const vectors = new Int8Array(entities.flatMap((e) => (/^(Ignite|Cast on)/.test(e.name) ? [83, 96] : [25, 124])));
+  const names = (query: string, semantic = true) =>
+    search(buildIndex(data, semantic ? vectors : null), { query, filters: emptyFilters(), queryVector: semantic ? [1, 0] : null }).hits.map((h) => h.entity.name);
+
+  it("stems word endings", () => {
+    expect(["consume", "consumes", "consumed", "consuming"].map(stem)).toEqual(["consum", "consum", "consum", "consum"]);
+    expect(["ignites", "charges", "corpses", "enemies"].map(stem)).toEqual(["ignit", "charg", "corps", "enem"]);
+    expect(["fire", "bleed", "less", "shock"].map(stem)).toEqual(["fire", "bleed", "less", "shock"]); // never below 4 letters
+  });
+
+  it("puts entries that consume ignite above entries merely named after ignite", () => {
+    for (const q of ["consume ignite", "consumes ignites", "consuming ignite", "effects that consume ignite", "anything that consumes ignite"]) {
+      expect(names(q).slice(0, 3).sort(), q).toEqual(consumers);
+      expect(names(q, false).slice(0, 3).sort(), `${q} (keywords only)`).toEqual(consumers);
+    }
+  });
+
+  it("needs the words in one sentence, not scattered over the entry", () => {
+    const got = names("consume ignite", false);
+    expect(got.indexOf("Barrage")).toBeGreaterThan(got.indexOf("Snap"));
+    expect(names("consume frenzy charges", false)[0]).toBe("Barrage");
+  });
+
+  it("matches irregular word forms", () => {
+    expect(names("consume freeze").slice(0, 2).sort()).toEqual(["Elemental Sundering", "Snap"]); // "Frozen"
+    expect(names("explode corpses")[0]).toBe("Detonate Dead");
+    expect(names("corpse explosion")[0]).toBe("Detonate Dead");
+  });
+
+  it("leaves long plain-English queries to meaning", () => {
+    // "Fire a Projectile ... damage over time" holds all four words, but is not fire damage over time.
+    expect(names("fire damage over time", false)[0]).toBe("Fire Damage");
+  });
+
+  it("does not let boosted entries cut the rest of the list short", () => {
+    const filler = Array.from({ length: 30 }, (_, n) => entity({ name: `Filler ${n}`, id: `filler-${n}` }));
+    const all = [entity({ name: "Pyre", text: "Consumes Ignite on Hit" }), ...filler];
+    const vecs = new Int8Array([127, 0, ...filler.flatMap(() => [114, 55])]);
+    const res = search(buildIndex({ ...dataset, entities: all }, vecs), { query: "consume ignite", filters: emptyFilters(), queryVector: [1, 0] });
+    expect(res.hits[0].entity.name).toBe("Pyre");
+    expect(res.total).toBe(31);
   });
 });
