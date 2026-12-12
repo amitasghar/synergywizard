@@ -287,6 +287,12 @@ export default function App(): React.ReactElement {
               <span>
                 <span className="tag mr-2" style={{ background: "#ffe600" }}>PATCH {dataset.version}</span>
                 Updated {formatDate(dataset.sourceUpdated)} · {dataset.entities.length.toLocaleString()} entries
+                {/* Launch-weekend notice: hides itself once the pipeline publishes 1.0 data. */}
+                {dataset.version.startsWith("0.") && (
+                  <span className="block mt-0.5" style={{ color: "#8a4b00" }}>
+                    ⏳ 1.0 skills and passives are on the way: our game-data source is fixing a launch-day bug, and the site updates itself as soon as it's out.
+                  </span>
+                )}
               </span>
               <span className="flex flex-wrap gap-1.5">
               <button type="button" className="ext-btn boss-btn" onClick={() => openBoss("header")}>
