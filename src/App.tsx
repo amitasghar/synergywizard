@@ -289,8 +289,13 @@ export default function App(): React.ReactElement {
                 Updated {formatDate(dataset.sourceUpdated)} · {dataset.entities.length.toLocaleString()} entries
                 {/* Launch-weekend notice: hides itself once the pipeline publishes 1.0 data. */}
                 {dataset.version.startsWith("0.") && (
-                  <span className="block mt-0.5" style={{ color: "#8a4b00" }}>
-                    ⏳ 1.0 skills and passives are on the way: our game-data source is fixing a launch-day bug, and the site updates itself as soon as it's out.
+                  <span
+                    role="status"
+                    className="block mt-1.5 mb-1"
+                    style={{ background: "#ffe600", border: "2px solid #000", boxShadow: "3px 3px 0 #000", padding: "6px 10px", color: "#000", fontSize: 14, fontWeight: 700, lineHeight: 1.4 }}
+                  >
+                    ⏳ PoE2 1.0 skills and passives are coming soon!{" "}
+                    <span style={{ fontWeight: 400 }}>Our game-data source is fixing a launch-day bug. The site updates itself the moment it's out. Until then you're seeing patch 0.5.5.10.</span>
                   </span>
                 )}
               </span>
