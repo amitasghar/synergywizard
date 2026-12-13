@@ -153,7 +153,11 @@ export function tokenize(query: string): string[] {
 }
 
 // Word forms the suffix rule can't reach.
-const WORD_FORMS: Record<string, string> = { freeze: "fr(?:eez|oze)", frozen: "fr(?:eez|oze)", explode: "explo[ds]", explosion: "explo[ds]" };
+const WORD_FORMS: Record<string, string> = {
+  freeze: "fr(?:eez|oze)", frozen: "fr(?:eez|oze)", explode: "explo[ds]", explosion: "explo[ds]",
+  // The game writes both forms: "Throw a Trap" / "thrown Spears", "Break Armour" / "Fully Broken Armour", "Strike" / "struck".
+  thrown: "throw", broken: "br(?:eak|oke)", break: "br(?:eak|oke)", struck: "str(?:ik|uck)", strike: "str(?:ik|uck)", slain: "sla(?:y|in)", slay: "sla(?:y|in)",
+};
 
 /** "consumes" / "consuming" / "consumed" → "consum", so any form of a word finds the others. Never shorter than 4 letters. */
 export function stem(token: string): string {
@@ -186,6 +190,12 @@ export const PLAYER_WORDS: Record<string, string> = {
   hex: "curse", hexes: "curse", burn: "ignite|burn", burning: "ignite|burn", shout: "warcry", shouts: "warcry", "dead body": "corpse", "dead bodies": "corpse", bodies: "corpse",
   "standing still": "stationary", "life steal": "leech", lifesteal: "leech", heal: "heal|recover|regenerate|leech", heals: "heal|recover|regenerate|leech", healing: "heal|recover|regenerate|leech",
   longer: "longer|duration", stronger: "stronger|magnitude|effect", trap: "trap|hazard", traps: "trap|hazard", transform: "shapeshift",
+  // The game says "enemies" in some entries and "targets" in others (1.0 moved many skill texts to "targets"), and calls bosses "Unique".
+  enemy: "enemy|target", enemies: "enemy|target", target: "target|enemy", targets: "target|enemy", monster: "monster|enemy|target", monsters: "monster|enemy|target",
+  mob: "monster|enemy|target", mobs: "monster|enemy|target", foe: "enemy|target", foes: "enemy|target", boss: "boss|unique", bosses: "boss|unique",
+  // 1.0 wording: Stealth, Ambushing, Shades, Weapon Sets, Killstreak, Sand Disks
+  invisible: "stealth|invisible", invisibility: "stealth|invisibility", "sneak attack": "ambush", backstab: "ambush|backstab", backstabs: "ambush|backstab",
+  clone: "shade|clone", clones: "shade|clone", "weapon swap": "weapon set", "kill streak": "killstreak", disc: "disk", discs: "disk",
 };
 const PLAYER_KEYS = Object.keys(PLAYER_WORDS).sort((a, b) => b.length - a.length);
 const PLAYER_RE = new RegExp(`\\b(?:${PLAYER_KEYS.join("|")})\\b`, "g");
@@ -193,7 +203,7 @@ const PLAYER_RE = new RegExp(`\\b(?:${PLAYER_KEYS.join("|")})\\b`, "g");
 /** Words that ask for "more of it" without naming a mechanic; a sentence need not contain them to count as a match. */
 const OPTIONAL = new Set("more increased increase increases additional bonus better higher bigger".split(" "));
 
-const GENERIC_OBJECT = /^(?:enem|target|monster|mobs?|foes?)$/;
+const GENERIC_OBJECT = /^(?:enem|target|monster)$/;
 
 interface Term {
   stem: string;

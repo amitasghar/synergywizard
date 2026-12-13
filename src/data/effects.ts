@@ -53,7 +53,9 @@ export const EFFECTS: EffectDef[] = [
   {
     id: "debuff",
     label: "Curse / debuff",
-    text: /\b(curse\w*|hex\w*|mark\w*|expos\w*|wither\w*|break\w* armour|armour break|vulnerab\w*|weaken\w*|resistances? (?:is|are) reduced|reduce\w* (?:enemy|their) \w*resist\w*)\b/,
+    // The word itself counts ("Parried Debuff", "Engulfed in Darkness Debuff"), except for debuffs on the player.
+    text: /\b(curse\w*|hex\w*|mark\w*|expos\w*|wither\w*|break\w* armour|armour break|vulnerab\w*|weaken\w*|resistances? (?:is|are) reduced|reduce\w* (?:enemy|their) \w*resist\w*|debuff\w*)\b/,
+    exclude: /\bdebuffs? on you\b/g,
     query: /\b(curse\w*|hex\w*|debuff\w*|weaken\w*|exposure|mark\w*|enemies take more)\b/,
   },
   {

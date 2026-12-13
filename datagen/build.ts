@@ -53,7 +53,7 @@ export interface RawData {
   translations: TranslationIndex;
 }
 
-const HIDDEN_NAME = /\[DNT|UNUSED|playtest|^Removed Skill$|^Coming Soon$|^$/i;
+const HIDDEN_NAME = /\{0\}|\[DNT|UNUSED|playtest|^Removed Skill$|^Coming Soon$|^$/i;
 const DAMAGE = ["fire", "cold", "lightning", "physical", "chaos"];
 const DROP_TAGS = new Set([
   "strength", "dexterity", "intelligence", "grants_active_skill", "support",

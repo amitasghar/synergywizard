@@ -270,3 +270,62 @@ describe("what an entry does", () => {
     expect(names("get more damage")[0]).toBe("Damage"); // not the entry that "Gains ... Damage as Extra Chaos"
   });
 });
+
+describe("1.0 wording", () => {
+  const entities = [
+    // "targets" where older text said "enemies"
+    entity({ name: "Glacial Lance", text: "Fire a lance of ice. Freezes targets it Hits." }),
+    entity({ name: "Cold Comfort", kind: "notable", stats: ["10% increased Freeze Buildup", "Enemies in your Presence have 5% reduced Cold Resistance"] }),
+    // bosses are "Unique"
+    entity({ name: "Giantslayer", kind: "notable", stats: ["20% increased Damage against Unique Targets"] }),
+    entity({ name: "Raw Power", kind: "passive", stats: ["10% increased Damage"] }),
+    // Stealth and Shades
+    entity({ name: "Shroud", text: "Cloak yourself in shadow, dash in the target direction and enter Stealth, creating a Shade at your previous location." }),
+    entity({ name: "Clear Sight", kind: "notable", stats: ["Enemies cannot be invisible to you"] }),
+    // irregular forms
+    entity({ name: "Tornado Shot", text: "Arrows, thrown Spears and Crossbow bolts fired at the Tornado are sucked into it." }),
+    entity({ name: "Spear Mastery", kind: "passive", stats: ["10% increased Damage with Spears", "Throwing range is not affected"] }),
+    entity({ name: "Shatter Plate", kind: "notable", stats: ["25% increased Damage against enemies with Fully Broken Armour"] }),
+    entity({ name: "Plated", kind: "passive", stats: ["15% increased Armour", "Break free of Pins 10% faster"] }),
+    // one word for the player, one for the game
+    entity({ name: "Soul Collector", kind: "ascendancy", stats: ["Gain 1 Killstreak per Power of slain enemies"] }),
+    entity({ name: "Manifold Master", kind: "ascendancy", stats: ["Gain an additional Weapon Set"] }),
+    entity({ name: "Blade of Night", text: "Cleave with your dagger. When Ambushing, dash to your target and Hit all enemies within a wide swathe." }),
+  ];
+  const idx = buildIndex({ ...dataset, entities }, null);
+  const names = (query: string) => search(idx, { query, filters: emptyFilters() }).hits.map((h) => h.entity.name);
+
+  it("reads enemies and targets as the same word", () => {
+    expect(names("freeze enemies")[0]).toBe("Glacial Lance");
+    expect(names("freeze targets")[0]).toBe("Glacial Lance");
+    expect(names("freeze monsters")[0]).toBe("Glacial Lance");
+  });
+
+  it("knows bosses are Unique enemies", () => {
+    expect(names("damage against bosses")[0]).toBe("Giantslayer");
+    expect(names("boss damage")[0]).toBe("Giantslayer");
+  });
+
+  it("maps player words onto Stealth, Shades, Ambushing, Weapon Sets and Killstreak", () => {
+    expect(names("how do i go invisible")[0]).toBe("Shroud");
+    expect(names("leave a clone")[0]).toBe("Shroud");
+    expect(names("sneak attack")[0]).toBe("Blade of Night");
+    expect(names("weapon swap")[0]).toBe("Manifold Master");
+    expect(names("kill streak")[0]).toBe("Soul Collector");
+  });
+
+  it("matches throw / thrown and break / broken", () => {
+    expect(names("throw spears")[0]).toBe("Tornado Shot");
+    expect(names("thrown spears")[0]).toBe("Tornado Shot");
+    expect(names("armour break")[0]).toBe("Shatter Plate");
+    expect(names("slay enemies")[0]).toBe("Soul Collector");
+  });
+});
+
+describe("1.0 effects", () => {
+  it("calls a named Debuff a debuff, but not debuffs on the player", () => {
+    expect(effectsForText("Inflicts the Engulfed in Darkness Debuff")).toContain("debuff");
+    expect(effectsForText("Parried Debuff makes targets take more damage")).toContain("debuff");
+    expect(effectsForText("20% reduced Potency of Debuffs on you")).not.toContain("debuff");
+  });
+});
