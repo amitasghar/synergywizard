@@ -358,6 +358,10 @@ export interface SearchOptions {
 export interface SearchResult {
   hits: Hit[];
   total: number;
+  /** How many entries contain every word of the query (or do what its verb asks). 0 with a low `top` = a likely miss. */
+  literal?: number;
+  /** The best score, for analytics: how confident the top result is. */
+  top?: number;
   /** The query asked for skills *for* something ("skills for my squire"): who, and the rule its text gives. */
   user?: { name: string; rule: string };
 }
@@ -371,7 +375,7 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
     const user = { name: asked.user.source.name, rule: asked.user.rule };
     if (!asked.rest) {
       const all = entities.filter((e) => asked.user.allows(e) && matchesFilters(e, filters)).sort((a, b) => a.name.localeCompare(b.name));
-      return { hits: all.slice(0, limit).map((entity) => ({ entity, score: 0 })), total: all.length, user };
+      return { hits: all.slice(0, limit).map((entity) => ({ entity, score: 0 })), total: all.length, literal: all.length, user };
     }
     return { ...search(index, { query: asked.rest, filters, queryVector, limit, only: asked.user.allows }), user };
   }
@@ -439,5 +443,5 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   // Similarity is never zero, so without a cutoff every entity would "match". Keep anything close to
   // the best score, and always offer a reasonable list.
   const relevant = semantic && hits.length ? hits.filter((h, n) => n < MIN_RESULTS || h.score >= bestPlain - CUTOFF || literal.has(h.entity)) : hits;
-  return { hits: relevant.slice(0, limit), total: relevant.length };
+  return { hits: relevant.slice(0, limit), total: relevant.length, literal: literal.size, top: hits[0]?.score };
 }

@@ -186,8 +186,6 @@ export default function App(): React.ReactElement {
   const meaning = useMemo(() => parseQuery(debounced).text, [debounced]);
 
   useEffect(() => {
-    const raw = debounced.trim();
-    if (raw) track("search", { search_term: raw });
     const q = meaning;
     if (!q) return;
     let cancelled = false;
@@ -208,6 +206,25 @@ export default function App(): React.ReactElement {
     const vec = queryVector && queryVector.q === meaning ? queryVector.v : null;
     return search(data.index, { query: debounced, filters, queryVector: vec, limit });
   }, [data, debounced, meaning, filters, queryVector, limit, bossFilter, boss]);
+
+  // One "search" event per settled search (not per pause while typing), with what came back, so weak searches
+  // can be found later: literal_hits 0 and a low top_score mean nothing really matched.
+  const lastTracked = useRef("");
+  useEffect(() => {
+    const raw = debounced.trim();
+    if (!raw || !results || raw === lastTracked.current) return;
+    const t = window.setTimeout(() => {
+      lastTracked.current = raw;
+      track("search", {
+        search_term: raw,
+        results: results.total,
+        literal_hits: "literal" in results ? results.literal ?? 0 : 0,
+        top_score: "top" in results && typeof results.top === "number" ? Math.round(results.top * 10) / 10 : 0,
+        rule: "user" in results && results.user ? results.user.name : "",
+      });
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [debounced, results]);
 
   function toggle(field: keyof Filters, value: string): void {
     track("filter_use", { group: field, value });
