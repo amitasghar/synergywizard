@@ -13,11 +13,13 @@ import { checkSanity } from "./sanity.ts";
 import { fetchPobUniques, onlyPoe2, pobUniqueEntities } from "./pob.ts";
 import { fetchPobTree, pobPassiveEntities } from "./pobtree.ts";
 import { makeBaseline, markChanges, type Baseline } from "./changes.ts";
+import { embedQuestions, loadEnrichment, needsEnrichment } from "./enrich.ts";
 
 const BASE = "https://repoe-fork.github.io/poe2";
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "data");
 const JSON_PATH = join(OUT_DIR, "poe2.json");
 const VEC_PATH = join(OUT_DIR, "poe2.vec");
+const QVEC_PATH = join(OUT_DIR, "poe2.q.vec");
 const BASELINE_PATH = join(dirname(fileURLToPath(import.meta.url)), "baseline.json");
 
 async function getJson<T>(path: string): Promise<T> {
@@ -106,7 +108,10 @@ async function main(): Promise<void> {
   mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(JSON_PATH, JSON.stringify(dataset));
   writeFileSync(VEC_PATH, vectors);
-  console.log(`Wrote ${JSON_PATH} and ${VEC_PATH}`);
+  // Player-style questions (datagen/enrich.json): entries without any search on their own text alone.
+  const enrich = loadEnrichment();
+  writeFileSync(QVEC_PATH, await embedQuestions(entities, enrich));
+  console.log(`Wrote ${JSON_PATH}, ${VEC_PATH} and ${QVEC_PATH}; ${needsEnrichment(entities, enrich).length} entries could use new questions (node datagen/enrich-cli.ts todo)`);
 
   const out = process.env.GITHUB_OUTPUT;
   if (out) writeFileSync(out, `changed=true\nversion=${version}\n`, { flag: "a" });

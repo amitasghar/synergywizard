@@ -56,6 +56,10 @@ function hideRegex(terms: string[]): RegExp | null {
 export interface SearchIndex {
   dataset: Dataset;
   vectors: Int8Array | null;
+  /** One vector per entry for its player-style questions (poe2.q.vec), all zeros where it has none. */
+  qvectors: Int8Array | null;
+  /** Per entry: whether its question vector is real. */
+  hasQ: Uint8Array | null;
   haystacks: string[];
   names: string[];
   /** Per entity: the name, each sentence of the description and each stat line, lower-cased. */
@@ -130,7 +134,16 @@ const MECHANIC_OVER_MENTION = 0.3;
 const KIND_NAMED_BOOST = 0.35;
 const FIELD_BOOST = 0.3;
 
-export function buildIndex(dataset: Dataset, vectors: Int8Array | null): SearchIndex {
+export function buildIndex(dataset: Dataset, vectors: Int8Array | null, qvectors: Int8Array | null = null): SearchIndex {
+  const { dims } = dataset;
+  const hasQ = qvectors ? new Uint8Array(dataset.entities.length) : null;
+  if (qvectors && hasQ)
+    for (let i = 0; i < hasQ.length; i++)
+      for (let d = i * dims, end = d + dims; d < end; d++)
+        if (qvectors[d] !== 0) {
+          hasQ[i] = 1;
+          break;
+        }
   const haystacks = dataset.entities.map((e) =>
     [e.name, e.text, ...e.stats, ...e.tags, ...e.weapons, e.ascendancy ?? ""].join(" \n ").toLowerCase(),
   );
@@ -140,7 +153,7 @@ export function buildIndex(dataset: Dataset, vectors: Int8Array | null): SearchI
   const vocab = new Map<string, number>();
   for (const hay of haystacks) for (const w of new Set(hay.split(/[^a-z]+/))) if (w.length >= 4) vocab.set(w, (vocab.get(w) ?? 0) + 1);
   const mechanics = dataset.entities.map((e) => mechanicsOf(e.text, e.stats));
-  return { dataset, vectors, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics, users: skillUsers(dataset.entities) };
+  return { dataset, vectors, qvectors, hasQ, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics, users: skillUsers(dataset.entities) };
 }
 
 // "effects that consume ignite": the noun in front of "that" names nothing. "curse effect" keeps its word.
@@ -407,7 +420,10 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
       // Keyword hits are capped so one exact name match can't push every meaning-match below the cutoff;
       // an exact name still wins outright.
       const kwPart = 0.3 * Math.min(kw, 1) + (index.names[i] === phrase ? 1 : 0);
-      score = cosine(index.vectors!, i, dims, queryVector!) + kwPart + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
+      // An entry matches by its own text or by the questions a player would ask to find it, whichever is closer.
+      const own = cosine(index.vectors!, i, dims, queryVector!);
+      const asked = index.hasQ?.[i] ? cosine(index.qvectors!, i, dims, queryVector!) : -Infinity;
+      score = Math.max(own, asked) + kwPart + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
     } else {
       if (kw === 0 && matched === 0) continue;
       score = kw + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;

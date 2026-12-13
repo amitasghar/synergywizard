@@ -95,6 +95,16 @@ describe("search", () => {
     const hits = search(idx, { query: "zzz", filters: emptyFilters(), queryVector: [1, 0] }).hits;
     expect(hits[0].entity.name).toBe("Fireball");
   });
+
+  it("matches an entry by its player-style questions when they are closer than its own text", () => {
+    // Own text points one way for every entry; the third entry's questions point at the query.
+    const vectors = new Int8Array([127, 0, 127, 0, 127, 0]);
+    const qvectors = new Int8Array([0, 0, 0, 0, 0, 127]);
+    const idx = buildIndex(dataset, vectors, qvectors);
+    expect(Array.from(idx.hasQ!)).toEqual([0, 0, 1]);
+    const hits = search(idx, { query: "zzz", filters: emptyFilters(), queryVector: [0, 1] }).hits;
+    expect(hits[0].entity.name).toBe(dataset.entities[2].name);
+  });
 });
 
 describe("url state", () => {

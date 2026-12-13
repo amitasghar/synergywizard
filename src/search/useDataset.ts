@@ -29,12 +29,19 @@ export function useDataset(): State {
     let cancelled = false;
     (async () => {
       try {
-        const [jsonRes, vecRes] = await Promise.all([fetchData("/data/poe2.json"), fetchData("/data/poe2.vec").catch(() => null)]);
+        const [jsonRes, vecRes, qvecRes] = await Promise.all([
+          fetchData("/data/poe2.json"),
+          fetchData("/data/poe2.vec").catch(() => null),
+          fetchData("/data/poe2.q.vec").catch(() => null),
+        ]);
         if (!jsonRes.ok) throw new Error(`data ${jsonRes.status}`);
         const dataset = (await jsonRes.json()) as Dataset;
         const vectors = vecRes?.ok ? new Int8Array(await vecRes.arrayBuffer()) : null;
         const usable = vectors && vectors.length === dataset.entities.length * dataset.dims ? vectors : null;
-        if (!cancelled) setState({ status: "ready", index: buildIndex(dataset, usable) });
+        // Questions only count alongside the entry vectors, and only when they line up with this data.
+        const qvectors = usable && qvecRes?.ok ? new Int8Array(await qvecRes.arrayBuffer()) : null;
+        const qusable = qvectors && qvectors.length === usable!.length ? qvectors : null;
+        if (!cancelled) setState({ status: "ready", index: buildIndex(dataset, usable, qusable) });
       } catch (err) {
         if (!cancelled) setState({ status: "error", error: err instanceof Error ? err.message : String(err) });
       }

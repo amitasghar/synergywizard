@@ -1,6 +1,6 @@
 // Prints the top results for a set of real player questions, so ranking
 // changes can be eyeballed. Usage: node datagen/eval.ts ["custom query"]
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { pipeline } from "@xenova/transformers";
 import type { Dataset } from "../src/data/types.ts";
 import { buildIndex, emptyFilters, search } from "../src/search/search.ts";
@@ -22,7 +22,8 @@ const QUERIES = process.argv.slice(2).length
 const dataset = JSON.parse(readFileSync("public/data/poe2.json", "utf8")) as Dataset;
 const buf = readFileSync("public/data/poe2.vec");
 const vectors = new Int8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-const index = buildIndex(dataset, vectors);
+const qbuf = existsSync("public/data/poe2.q.vec") ? readFileSync("public/data/poe2.q.vec") : null;
+const index = buildIndex(dataset, vectors, qbuf ? new Int8Array(qbuf.buffer, qbuf.byteOffset, qbuf.byteLength) : null);
 const extract = (await pipeline("feature-extraction", MODEL)) as unknown as (
   t: string,
   o: object,
