@@ -88,7 +88,8 @@ export function slugify(s: string): string {
 }
 
 function weaponsFor(text: string, types: string[]): string[] {
-  const lower = text.toLowerCase();
+  // "Can only use Non-Talisman Melee Martial Weapons" rules talismans out, not in.
+  const lower = text.toLowerCase().replace(/\bnon-\w+/g, "");
   const out = new Set(WEAPONS.filter(([, re]) => re.test(lower)).map(([w]) => w));
   if (types.includes("RequiresShield")) out.add("shield");
   return [...out];

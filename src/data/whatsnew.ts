@@ -10,6 +10,7 @@ export interface NewsItem {
 }
 
 export const WHATS_NEW: NewsItem[] = [
+  { date: "2026-12-13", text: "\"Skills for my squire\" now lists the skill gems your Squire can actually use (melee attacks, warcries and marks, as Summon Squire says) instead of the Squire itself. Add words to narrow it: \"fire skills for my squire\"." },
   { date: "2026-12-12", text: "Filters: the four passive tree types (small passives, notables, keystones, ascendancy) now sit together under \"Passive tree\", apart from gems and uniques." },
   { date: "2026-12-12", text: "Search is ready for 1.0 wording: \"enemies\" also finds \"targets\", \"bosses\" finds Unique enemies, thrown/broken/struck forms match, and new terms like stealth, ambush, shade and killstreak understand player phrasing (invisible, sneak attack, clone, kill streak)." },
   { date: "2026-12-09", text: "Search understands mechanics better: \"consume ignite\", \"consume frenzy charges\" or \"explode corpses\" now find the skills and supports that actually do it. Search also understands player wording and abbreviations (es, cdr, aoe, use up, immune to), small typos, and \"without X\" to leave things out. Asking what something does (\"apply poison\", \"inflict shock\", \"gain frenzy charges\") now puts the skills that do it ahead of passives that only boost it.", feedback: true },

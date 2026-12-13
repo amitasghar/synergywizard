@@ -478,6 +478,11 @@ export default function App(): React.ReactElement {
                 <button type="button" className="link-btn" onClick={() => setBossFilter(null)}>✕ show everything</button>
               </div>
             )}
+            {results && "user" in results && results.user && debounced.trim() && view === "search" && (
+              <div className="mt-1 px-2 py-1 bg-[#fff7b0] border border-[#b8860b] text-[13px] font-ui" role="status">
+                🛡️ Skills your {results.user.name.replace(/^(?:summon|raise|call|create)\s+/i, "")} can use. <b>{results.user.name}</b> says: “Can only use {results.user.rule}” ({results.total})
+              </div>
+            )}
             <div className="sunken-panel mt-1 bg-white" style={{ maxHeight: "none", overflow: "visible" }}>
               {view !== "search" && dataset && (
                 <ListPanel

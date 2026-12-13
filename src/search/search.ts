@@ -3,6 +3,7 @@
 import type { Dataset, Entity, EntityKind } from "../data/types.ts";
 import { effectsForQuery } from "../data/effects.ts";
 import { mechanicsOf, queryVerb, VERB_STEM } from "./mechanics.ts";
+import { skillUsers, userInQuery, type SkillUser } from "./users.ts";
 
 export interface Filters {
   kinds: EntityKind[];
@@ -63,6 +64,8 @@ export interface SearchIndex {
   vocab: Map<string, number>;
   /** Per entity: what it does, as "verb:object" ("consume:ignite"), read from its text. See mechanics.ts. */
   mechanics: string[][];
+  /** Entries that use skills themselves (Summon Squire), with the skills their text allows. See users.ts. */
+  users: SkillUser[];
 }
 
 export interface Hit {
@@ -137,7 +140,7 @@ export function buildIndex(dataset: Dataset, vectors: Int8Array | null): SearchI
   const vocab = new Map<string, number>();
   for (const hay of haystacks) for (const w of new Set(hay.split(/[^a-z]+/))) if (w.length >= 4) vocab.set(w, (vocab.get(w) ?? 0) + 1);
   const mechanics = dataset.entities.map((e) => mechanicsOf(e.text, e.stats));
-  return { dataset, vectors, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics };
+  return { dataset, vectors, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics, users: skillUsers(dataset.entities) };
 }
 
 // "effects that consume ignite": the noun in front of "that" names nothing. "curse effect" keeps its word.
@@ -335,12 +338,30 @@ export interface SearchOptions {
   /** Normalised embedding of `parseQuery(query).text`; omit for keyword-only search. */
   queryVector?: ArrayLike<number> | null;
   limit?: number;
+  /** Only entries this accepts can match (set when the query names a skill user). */
+  only?: (e: Entity) => boolean;
 }
 
-export function search(index: SearchIndex, { query: raw, filters: f, queryVector, limit = 60 }: SearchOptions): { hits: Hit[]; total: number } {
+export interface SearchResult {
+  hits: Hit[];
+  total: number;
+  /** The query asked for skills *for* something ("skills for my squire"): who, and the rule its text gives. */
+  user?: { name: string; rule: string };
+}
+
+export function search(index: SearchIndex, { query: raw, filters: f, queryVector, limit = 60, only }: SearchOptions): SearchResult {
   const { entities, dims } = index.dataset;
   const { text: query, exclude } = parseQuery(raw);
   const filters = exclude.length ? { ...f, hide: [...f.hide, ...exclude] } : f;
+  const asked = only ? null : userInQuery(index.users, query.toLowerCase());
+  if (asked) {
+    const user = { name: asked.user.source.name, rule: asked.user.rule };
+    if (!asked.rest) {
+      const all = entities.filter((e) => asked.user.allows(e) && matchesFilters(e, filters)).sort((a, b) => a.name.localeCompare(b.name));
+      return { hits: all.slice(0, limit).map((entity) => ({ entity, score: 0 })), total: all.length, user };
+    }
+    return { ...search(index, { query: asked.rest, filters, queryVector, limit, only: asked.user.allows }), user };
+  }
   const phrase = query.trim().toLowerCase();
   const terms = buildTerms(index, tokenize(query));
   const need = terms.filter((t) => !t.optional);
@@ -364,7 +385,7 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const literal = new Set<Entity>();
   for (let i = 0; i < entities.length; i++) {
     const e = entities[i];
-    if (!matchesFilters(e, filters)) continue;
+    if (!matchesFilters(e, filters) || (only && !only(e))) continue;
     if (!phrase) {
       hits.push({ entity: e, score: 0 });
       continue;
