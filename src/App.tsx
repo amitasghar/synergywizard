@@ -64,6 +64,15 @@ const EXAMPLES = [
   "make my minions tankier",
   "cast spells automatically when I get hit",
 ];
+// Shown once the data is 1.0 (the first three also show on phones). Each was checked against 1.0 text.
+const EXAMPLES_1_0 = [
+  "skills for my Squire",
+  "become invisible and ambush enemies",
+  "make my bleeds hit harder",
+  "heal myself quickly",
+  "create shades that fight for me",
+  "freeze enemies in place",
+];
 const PAGE = 40;
 
 function formatDate(iso: string): string {
@@ -216,6 +225,7 @@ export default function App(): React.ReactElement {
   const smart =
     modelStatus === "ready" ? "Smart search" : modelStatus === "loading" ? "Loading smart search…" : modelStatus === "error" ? "Keyword search" : "";
   const dataset = data.status === "ready" ? data.index.dataset : null;
+  const is10 = !!dataset && !dataset.version.startsWith("0.");
   const byId = useMemo(() => new Map((dataset?.entities ?? []).map((e) => [e.id, e])), [dataset]);
   const pickedSkills = picks.map((id) => byId.get(id)).filter((e) => !!e);
   const bossProps = (e: Entity) =>
@@ -419,8 +429,8 @@ export default function App(): React.ReactElement {
               )}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="font-bold text-xs">Try:</span>
-              {EXAMPLES.map((ex, i) => (
+              <span className="font-bold text-xs">{is10 ? "Try (1.0):" : "Try:"}</span>
+              {(is10 ? EXAMPLES_1_0 : EXAMPLES).map((ex, i) => (
                 <button
                   key={ex}
                   type="button"
