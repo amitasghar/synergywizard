@@ -7,10 +7,13 @@ const KINDS: [string, string][] = [
   ["spirit", "Spirit gems"],
   ["support", "Supports"],
   ["unique", "Uniques"],
+];
+// All four are passive tree nodes, by size; same "kinds" filter as above.
+const TREE_KINDS: [string, string][] = [
+  ["passive", "Small passives"],
   ["notable", "Notables"],
   ["keystone", "Keystones"],
   ["ascendancy", "Ascendancy"],
-  ["passive", "Small passives"],
 ];
 const DAMAGE: [string, string][] = ["fire", "cold", "lightning", "physical", "chaos"].map((d) => [d, d]);
 const WEAPONS: [string, string][] = [
@@ -68,6 +71,7 @@ export function FilterPanel({ filters, onToggle, onHide, onClear, since }: Props
       {since && <Group label={`Since patch ${since}`} field="changes" options={CHANGES} filters={filters} onToggle={onToggle} />}
       <Group label="What it does" field="effects" options={EFFECTS.map((e) => [e.id, e.label])} filters={filters} onToggle={onToggle} />
       <Group label="Type" field="kinds" options={KINDS} filters={filters} onToggle={onToggle} />
+      <Group label="Passive tree" field="kinds" options={TREE_KINDS} filters={filters} onToggle={onToggle} />
       <Group label="Damage" field="damage" options={DAMAGE} filters={filters} onToggle={onToggle} />
       <Group label="Weapon" field="weapons" options={WEAPONS} filters={filters} onToggle={onToggle} />
       <fieldset>

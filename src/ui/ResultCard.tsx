@@ -11,7 +11,7 @@ const KIND_STYLE: Record<string, { label: string; bg: string; color?: string }> 
   keystone: { label: "Keystone", bg: "#ffe600" },
   notable: { label: "Notable", bg: "#ffd8a8" },
   ascendancy: { label: "Ascendancy", bg: "#ff2bd6", color: "#fff" },
-  passive: { label: "Passive", bg: "#c0c0c0" },
+  passive: { label: "Small passive", bg: "#c0c0c0" },
   unique: { label: "Unique", bg: "#af6025", color: "#fff" },
 };
 
