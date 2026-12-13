@@ -11,6 +11,7 @@ import { DIMS, embedAll } from "./embed.ts";
 import { buildTranslationIndex, type Translation } from "./text.ts";
 import { checkSanity } from "./sanity.ts";
 import { fetchPobUniques, onlyPoe2, pobUniqueEntities } from "./pob.ts";
+import { fetchPobTree, pobPassiveEntities } from "./pobtree.ts";
 import { makeBaseline, markChanges, type Baseline } from "./changes.ts";
 
 const BASE = "https://repoe-fork.github.io/poe2";
@@ -70,9 +71,18 @@ async function main(): Promise<void> {
     uniques = current?.entities.filter((e) => e.kind === "unique") ?? [];
     console.warn(`PoB uniques unavailable (${(err as Error).message}); keeping ${uniques.length} from the last build`);
   }
+  // RePoE 1.0.0.2.4 shipped every stat translation empty (repoe-fork/repoe-fork#83), which leaves passives blank.
+  // While that lasts, take the passive tree from Path of Building; a fixed RePoE export switches back by itself.
+  let passives: Entity[] | undefined;
+  const allTr = [...passiveTr, ...generalTr];
+  if (allTr.filter((t) => t.English?.length).length < allTr.length / 2) {
+    passives = pobPassiveEntities(await fetchPobTree());
+    console.warn(`RePoE stat translations are empty; took ${passives.length} passives from Path of Building's tree instead`);
+  }
   const built = buildEntities(
     { gems, skills, tree, ascendancies, translations: buildTranslationIndex(passiveTr, generalTr) },
     uniques,
+    passives,
   );
   const entities = baseline ? markChanges(built, baseline) : built;
   // RePoE's mirrors disagree on Last-Modified, so compare the content itself.

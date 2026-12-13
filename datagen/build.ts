@@ -187,22 +187,52 @@ function reachableNodes(tree: RawTree): Set<number> {
   return seen;
 }
 
+/** A passive tree node in source-neutral form: RePoE's tree and Path of Building's tree both become this. */
+export interface PassiveNode {
+  name: string;
+  stats: string[];
+  reminder: string;
+  keystone: boolean;
+  notable: boolean;
+  /** Ascendancy display name, e.g. "Knight". */
+  ascendancy?: string;
+  /** Base class, e.g. "Duelist". */
+  className?: string;
+}
+
 function passiveEntities(data: RawData): Entity[] {
   const reachable = reachableNodes(data.tree);
+  const nodes: PassiveNode[] = [];
+  for (const [hash, node] of Object.entries(data.tree.passives)) {
+    if (!reachable.has(Number(hash))) continue;
+    if (node.is_jewel_socket || node.is_ascendancy_starting_node) continue;
+    const asc = node.ascendancy ? data.ascendancies[node.ascendancy] : undefined;
+    if (node.ascendancy && (!asc || asc.disabled || HIDDEN_NAME.test(asc.name))) continue;
+    nodes.push({
+      name: node.name,
+      stats: translateStats(node.stats, data.translations),
+      reminder: (node.reminder_text ?? []).flatMap(cleanLines).join(" "),
+      keystone: !!node.is_keystone,
+      notable: !!node.is_notable,
+      ascendancy: asc?.name,
+      className: asc ? node.ascendancy!.replace(/\d+b?$/, "") : undefined,
+    });
+  }
+  return passivesFrom(nodes);
+}
+
+/** Passive tree nodes → entities: ids, kinds, tags, and one entry per distinct small passive. */
+export function passivesFrom(nodes: PassiveNode[]): Entity[] {
   const out: Entity[] = [];
   const smallByKey = new Map<string, Entity>();
   const usedIds = new Set<string>();
 
-  for (const [hash, node] of Object.entries(data.tree.passives)) {
-    if (!reachable.has(Number(hash))) continue;
-    if (node.is_jewel_socket || node.is_ascendancy_starting_node || HIDDEN_NAME.test(node.name)) continue;
-    const asc = node.ascendancy ? data.ascendancies[node.ascendancy] : undefined;
-    if (node.ascendancy && (!asc || asc.disabled || HIDDEN_NAME.test(asc.name))) continue;
-
-    const stats = translateStats(node.stats, data.translations);
+  for (const node of nodes) {
+    if (HIDDEN_NAME.test(node.name) || (node.ascendancy && HIDDEN_NAME.test(node.ascendancy))) continue;
+    const stats = node.stats;
     if (!stats.length) continue;
-    const reminder = (node.reminder_text ?? []).flatMap(cleanLines).join(" ");
-    const kind: EntityKind = node.is_keystone ? "keystone" : asc ? "ascendancy" : node.is_notable ? "notable" : "passive";
+    const reminder = node.reminder;
+    const kind: EntityKind = node.keystone ? "keystone" : node.ascendancy ? "ascendancy" : node.notable ? "notable" : "passive";
     const all = [node.name, ...stats, reminder].join("\n");
 
     const entity: Entity = {
@@ -216,13 +246,13 @@ function passiveEntities(data: RawData): Entity[] {
       weapons: weaponsFor(stats.join("\n"), []),
       effects: effectsForText(all),
     };
-    if (asc) {
-      entity.ascendancy = asc.name;
-      entity.className = node.ascendancy!.replace(/\d+b?$/, "");
+    if (node.ascendancy) {
+      entity.ascendancy = node.ascendancy;
+      if (node.className) entity.className = node.className;
     }
 
     // Small passives repeat all over the tree ("+8 to Strength"); list each distinct one once.
-    if (kind === "passive" || (kind === "ascendancy" && !node.is_notable)) {
+    if (kind === "passive" || (kind === "ascendancy" && !node.notable)) {
       const key = `${entity.ascendancy ?? ""}|${node.name}|${stats.join("|")}`;
       const prev = smallByKey.get(key);
       if (prev) {
@@ -243,9 +273,9 @@ function passiveEntities(data: RawData): Entity[] {
 
 const KIND_ORDER: EntityKind[] = ["skill", "spirit", "support", "unique", "keystone", "ascendancy", "notable", "passive"];
 
-/** `uniques` come from the wiki (see wiki.ts); everything else from RePoE. */
-export function buildEntities(data: RawData, uniques: Entity[] = []): Entity[] {
-  const all = [...gemEntities(data), ...passiveEntities(data), ...uniques];
+/** `uniques` come from Path of Building (see pob.ts); everything else from RePoE, unless `passives` is given (see pobtree.ts). */
+export function buildEntities(data: RawData, uniques: Entity[] = [], passives?: Entity[]): Entity[] {
+  const all = [...gemEntities(data), ...(passives ?? passiveEntities(data)), ...uniques];
   return all.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.name.localeCompare(b.name));
 }
 
