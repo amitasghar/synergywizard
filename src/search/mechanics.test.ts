@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mechanicsOf, mechanicsOfLine, queryVerb } from "./mechanics.ts";
+import { mechanicsOf, mechanicsOfLine, queryVerb, verbClause } from "./mechanics.ts";
 
 describe("mechanics", () => {
   it("reads verb and objects from a sentence", () => {
@@ -33,6 +33,22 @@ describe("mechanics", () => {
   it("needs no list of game terms, so new mechanics are picked up from their text", () => {
     expect(mechanicsOfLine("Gain a Zephyr Charge when you Unravel an enemy")).toEqual(["gain:zephyr charge"]);
     expect(mechanicsOfLine("Consumes Gloom on Hit to create a Hollow Rift")).toEqual(["consume:gloom", "create:hollow rift"]);
+  });
+
+  it("does not read the verb Gain as the noun in \"Combo Gain\"", () => {
+    const payoff = mechanicsOfLine("Skills that have consumed a Frenzy Charge Gain 15% of Damage as Extra Fire Damage");
+    expect(payoff).toContain("consume:frenzy charge");
+    expect(payoff.filter((t) => t.startsWith("gain:"))).toEqual(["gain:damage"]);
+    expect(mechanicsOfLine("Supported Skills Gain 20% of Damage as Extra Cold Damage")).toEqual(["gain:damage"]);
+    expect(mechanicsOf("", ["Combo Gain", "10% increased Glory Generation"])).toEqual(["gain:combo", "gain:glory"]);
+  });
+
+  it("finds the clause the verb acts in", () => {
+    expect(queryVerb("frenzy charge generation")).toBe("gain");
+    expect(queryVerb("mana regeneration")).toBeNull();
+    expect(verbClause("gain frenzy charges on kill", "gain").trim()).toBe("gain frenzy charges");
+    expect(verbClause("when i crit inflict shock", "inflict").trim()).toBe("i crit inflict shock");
+    expect(verbClause("what gives me frenzy charges", "gain")).toBe("what gives me frenzy charges");
   });
 
   it("finds the verb a query asks about", () => {

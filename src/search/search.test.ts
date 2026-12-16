@@ -281,6 +281,64 @@ describe("what an entry does", () => {
   });
 });
 
+describe("what grants a charge, however the player words it", () => {
+  const entities = [
+    entity({ name: "The Frenzied Bear", kind: "notable", stats: ["25% increased Damage if you've consumed a Frenzy Charge in the past 8 seconds"] }),
+    entity({ name: "Frenzy Charge Duration", kind: "passive", stats: ["20% increased Frenzy Charge Duration"] }),
+    entity({ name: "Eviscerate", text: "Consumes your Frenzy Charges to teleport to enemies around you and Strike them.", stats: ["Requires 1 Frenzy Charge to use this Skill"] }),
+    entity({ name: "Solaris' Wrath", kind: "notable", stats: ["Skills that have consumed a Frenzy Charge Gain 15% of Damage as Extra Fire Damage"] }),
+    entity({ name: "Charge Regulation", text: "Consume your Charges to gain a Buff." }),
+    entity({ name: "Combat Frenzy", text: "While active, grants you a Frenzy Charge when you Freeze, Electrocute or Pin an enemy." }),
+    entity({ name: "Cull The Weak", text: "Each enemy killed by this strike grants a Frenzy Charge.", stats: ["Rare monsters grant 2 Frenzy Charges on kill"] }),
+    entity({ name: "Frenzied Slicing", kind: "support", text: "When Supported Skills Dismember a target, you gain a Frenzy Charge." }),
+    entity({ name: "Power Siphon", text: "Fire a bolt that grants a Power Charge if it Culls an enemy." }),
+    entity({ name: "Charged Staff", text: "Consume all Power Charges to charge your Quarterstaff with electricity." }),
+    entity({ name: "Boneshatter", text: "Stunning an enemy with this skill grants an Endurance Charge." }),
+    entity({ name: "Perpetual Charge", kind: "support", stats: ["Supported Skills have 35% chance to not consume Endurance Charges"] }),
+    entity({ name: "Armour and Evasion", kind: "ascendancy", ascendancy: "Knight", className: "Duelist", stats: ["15% increased Armour and Evasion Rating"] }),
+  ];
+  // Scored the way the site scores (keyword part capped, as with embeddings), with every similarity at zero.
+  const idx = buildIndex({ ...dataset, entities }, new Int8Array(entities.length * dataset.dims));
+  const run = (query: string) => search(idx, { query, filters: emptyFilters(), queryVector: [0, 0] });
+  const names = (query: string) => run(query).hits.map((h) => h.entity.name);
+  const generators = ["Combat Frenzy", "Cull The Weak", "Frenzied Slicing"];
+
+  it("reads \"frenzied charge\" as Frenzy Charge", () => {
+    expect(stem("frenzied")).toBe(stem("frenzy"));
+    expect(stem("applied")).toBe(stem("apply"));
+    for (const q of ["give frenzied charge", "skills that give frenzied charge", "skills that gives frenzied charges", "what generates frenzied charges"]) {
+      expect(names(q).slice(0, 3).sort(), q).toEqual(generators);
+    }
+  });
+
+  it("puts what grants the charge above what spends it", () => {
+    for (const q of ["skills that generate frenzy charges", "gain frenzy charges", "frenzy charge generation", "frenzy charge generator", "build up frenzy charges", "what provides frenzy charges"]) {
+      expect(names(q).slice(0, 3).sort(), q).toEqual(generators);
+    }
+    expect(names("skills that generate power charges")[0]).toBe("Power Siphon");
+    expect(names("gives endurance charge")[0]).toBe("Boneshatter");
+    expect(names("skills that use frenzy charges")[0]).toBe("Eviscerate");
+  });
+
+  it("does not call a payoff for spending a charge a way to gain one", () => {
+    const top = names("gain frenzy charges");
+    expect(top.indexOf("Solaris' Wrath")).toBeGreaterThan(2);
+  });
+
+  it("does not need the class a query is asked for", () => {
+    for (const q of ["frenzy charge generation duelist", "how to get frenzy charges as a duelist", "skills that give frenzied charge for my duelist"]) {
+      expect(names(q).slice(0, 3).sort(), q).toEqual(generators);
+    }
+    expect(run("frenzy charge generation duelist").literal).toBeGreaterThanOrEqual(3);
+  });
+
+  it("puts the entry that meets a condition first, then the others that do it", () => {
+    const top = names("gain frenzy charges on kill");
+    expect(top[0]).toBe("Cull The Weak");
+    expect(top.slice(0, 3).sort()).toEqual(generators);
+  });
+});
+
 describe("1.0 wording", () => {
   const entities = [
     // "targets" where older text said "enemies"

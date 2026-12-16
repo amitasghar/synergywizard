@@ -10,6 +10,7 @@ export interface NewsItem {
 }
 
 export const WHATS_NEW: NewsItem[] = [
+  { date: "2026-12-16", text: "Searching for what gives you charges works however you word it: \"skills that give frenzied charge\", \"frenzy charge generation\", \"build up power charges\" or \"gain endurance charges on kill\" now list the skills and passives that grant them, not the ones that spend them. Class names like \"duelist\" in a search no longer throw the results off.", feedback: true },
   { date: "2026-12-13", text: "Smarter search: every skill, support, unique, notable, keystone and ascendancy node now also matches the way players ask for it (\"how do i get away from enemies fast\", \"boots that make me faster\", \"passives for a tanky minion build\"). In our tests the right answer comes first far more often." },
   { date: "2026-12-13", text: "\"Skills for my squire\" now lists the skill gems your Squire can actually use (melee attacks, warcries and marks, as Summon Squire says) instead of the Squire itself. Add words to narrow it: \"fire skills for my squire\"." },
   { date: "2026-12-12", text: "Filters: the four passive tree types (small passives, notables, keystones, ascendancy) now sit together under \"Passive tree\", apart from gems and uniques." },

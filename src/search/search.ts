@@ -2,7 +2,7 @@
 //   keyword hits + plain-English intent ("protect" → Defensive) + embedding similarity.
 import type { Dataset, Entity, EntityKind } from "../data/types.ts";
 import { effectsForQuery } from "../data/effects.ts";
-import { mechanicsOf, queryVerb, VERB_STEM } from "./mechanics.ts";
+import { mechanicsOf, queryVerb, verbClause, VERB_STEM } from "./mechanics.ts";
 import { skillUsers, userInQuery, type SkillUser } from "./users.ts";
 
 export interface Filters {
@@ -70,6 +70,8 @@ export interface SearchIndex {
   mechanics: string[][];
   /** Entries that use skills themselves (Summon Squire), with the skills their text allows. See users.ts. */
   users: SkillUser[];
+  /** Class names in the data ("duelist"), lower-cased. No skill text names a class, so in a query they are context. */
+  classes: Set<string>;
 }
 
 export interface Hit {
@@ -131,6 +133,8 @@ const TOGETHER_MAX_WORDS_TIGHT = 5;
 // step so it leads entries that only mention the same words ("Shock Duration", "Frenzy Charge Duration").
 const MECHANIC = 0.7;
 const MECHANIC_OVER_MENTION = 0.3;
+// The entry does it, but the query also named a condition ("gain frenzy charges on kill") this entry does not mention.
+const MECHANIC_ANYHOW = 0.35;
 const KIND_NAMED_BOOST = 0.35;
 const FIELD_BOOST = 0.3;
 
@@ -153,7 +157,7 @@ export function buildIndex(dataset: Dataset, vectors: Int8Array | null, qvectors
   const vocab = new Map<string, number>();
   for (const hay of haystacks) for (const w of new Set(hay.split(/[^a-z]+/))) if (w.length >= 4) vocab.set(w, (vocab.get(w) ?? 0) + 1);
   const mechanics = dataset.entities.map((e) => mechanicsOf(e.text, e.stats));
-  return { dataset, vectors, qvectors, hasQ, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics, users: skillUsers(dataset.entities) };
+  return { dataset, vectors, qvectors, hasQ, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics, users: skillUsers(dataset.entities), classes: new Set(dataset.entities.flatMap((e) => (e.className ? [e.className.toLowerCase()] : []))) };
 }
 
 // "effects that consume ignite": the noun in front of "that" names nothing. "curse effect" keeps its word.
@@ -177,7 +181,7 @@ const WORD_FORMS: Record<string, string> = {
 
 /** "consumes" / "consuming" / "consumed" → "consum", so any form of a word finds the others. Never shorter than 4 letters. */
 export function stem(token: string): string {
-  for (const suffix of ["ing", "ies", "es", "ed", "s", "e", "y"]) {
+  for (const suffix of ["ing", "ied", "ies", "es", "ed", "s", "e", "y"]) {
     if (token.endsWith(suffix) && token.length - suffix.length >= 4) return token.slice(0, -suffix.length);
   }
   return token;
@@ -219,6 +223,8 @@ const PLAYER_RE = new RegExp(`\\b(?:${PLAYER_KEYS.join("|")})\\b`, "g");
 /** Words that ask for "more of it" without naming a mechanic; a sentence need not contain them to count as a match. */
 const OPTIONAL = new Set("more increased increase increases additional bonus better higher bigger".split(" "));
 
+/** Kind words that are not stop words ("inflict shock uniques"): they pick a kind, the verb does not act on them. */
+const KIND_STEM = /^(?:uniqu|item|gear|equipment|keyston|notabl|ascendanc)/;
 const GENERIC_OBJECT = /^(?:enem|target|monster)$/;
 
 interface Term {
@@ -228,6 +234,8 @@ interface Term {
   /** Matches one whole word from its start. */
   start: RegExp;
   optional: boolean;
+  /** One of the "more of it" words: the query asks for a stat, not for something that does what its verb says. */
+  amount: boolean;
 }
 
 const sourceOf = (word: string) => WORD_FORMS[word] ?? WORD_FORMS[word.replace(/s$/, "")] ?? stem(word);
@@ -258,6 +266,7 @@ function oneSlipApart(a: string, b: string): boolean {
 
 function buildTerms(index: SearchIndex, tokens: string[]): Term[] {
   const terms = new Map<string, Term>();
+  const context: Term[] = [];
   for (const token of tokens) {
     let alts = token.split("|").map((w) => w.replace(/[^a-z0-9]/g, "")).filter(Boolean);
     if (!alts.length) continue;
@@ -269,9 +278,15 @@ function buildTerms(index: SearchIndex, tokens: string[]): Term[] {
     const s = stem(alts[0]);
     if (terms.has(s)) continue;
     const group = alts.length > 1 ? `(?:${src})` : src;
-    terms.set(s, { stem: s, re: new RegExp(`\\b${group}`), start: new RegExp(`^${group}`), optional: alts.some((w) => OPTIONAL.has(w)) });
+    const amount = alts.some((w) => OPTIONAL.has(w));
+    const term: Term = { stem: s, re: new RegExp(`\\b${group}`), start: new RegExp(`^${group}`), optional: amount, amount };
+    // "frenzy charge generation duelist", "for my witchhunter build": a class name, or a word no entry contains even after
+    // typo correction, says who is asking. No entry can hold it, so requiring it would leave nothing matching the rest.
+    if (alts.length === 1 && (index.classes.has(alts[0]) || index.classes.has(alts[0].replace(/s$/, "")) || !index.haystacks.some((h) => term.re.test(h)))) context.push(term);
+    terms.set(s, term);
   }
   const list = [...terms.values()];
+  if (list.some((t) => !t.optional && !context.includes(t))) for (const t of context) t.optional = true;
   // "consumes ignite on enemies": with two words that name the mechanic, the enemies need no mention. "slow enemies" keeps both.
   const generic = list.filter((t) => GENERIC_OBJECT.test(t.stem));
   if (list.filter((t) => !t.optional).length - generic.length >= 2) for (const t of generic) t.optional = true;
@@ -392,9 +407,15 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const semantic = !!(queryVector && index.vectors && phrase);
   // "what gives me frenzy charges": a verb, and the words it acts on.
   // Not with "more" / "increased": "get more damage" asks for a stat, not for something that grants damage.
-  const verb = terms.some((t) => t.optional) ? null : queryVerb(phrase);
-  const objects = verb ? need.filter((t) => !VERB_STEM.test(t.stem)) : [];
+  const verb = terms.some((t) => t.amount) ? null : queryVerb(phrase);
+  const named = verb ? need.filter((t) => !VERB_STEM.test(t.stem) && !KIND_STEM.test(t.stem)) : [];
+  // "gain frenzy charges on kill", "inflict shock with a bow": the verb acts on the words of its own clause, the rest is
+  // a condition. An entry that gains Frenzy Charges some other way still does what was asked, just not as exactly.
+  const inClause = verb ? new Set(buildTerms(index, tokenize(verbClause(phrase, verb))).map((t) => t.stem)) : null;
+  const direct = named.filter((t) => inClause!.has(t.stem));
+  const objects = direct.length ? direct : named;
   const wantMechanic = verb && objects.length >= 1 && objects.length <= 3 ? `${verb}:` : null;
+  const conditional = objects.length < named.length;
 
   const hits: Hit[] = [];
   // Best score before the together boost: the cutoff hangs off this, so a couple of boosted entries can't cut the list short.
@@ -418,7 +439,9 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
     // Small passives repeat the same stat many times; let gems and notables lead.
     const kindPenalty = e.kind === "passive" ? 0.04 : 0;
     const does = wantMechanic !== null && index.mechanics[i].some((m) => m.startsWith(wantMechanic) && objects.every((t) => t.re.test(m.slice(wantMechanic.length))));
-    const togetherBoost = Math.max(TOGETHER * togetherScore(index, i, terms), does ? MECHANIC : 0) + (does ? MECHANIC_OVER_MENTION : 0);
+    const together = togetherScore(index, i, terms);
+    // With a condition in the query ("... on kill"), a sentence that holds the condition too still leads.
+    const togetherBoost = conditional ? Math.max(TOGETHER * together, does ? MECHANIC_ANYHOW : 0) : Math.max(TOGETHER * together, does ? MECHANIC : 0) + (does ? MECHANIC_OVER_MENTION : 0);
     let score: number;
     if (semantic) {
       // Keyword hits are capped so one exact name match can't push every meaning-match below the cutoff;

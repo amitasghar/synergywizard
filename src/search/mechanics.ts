@@ -35,6 +35,7 @@ const NOT_AN_AILMENT = /^(?:Hits?|Kills?|Damages?|Unique|Rare|Magic|Normal|Nearb
 
 const bare = (w: string) => w.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, "");
 const isName = (w: string) => /^[A-Z][a-z']/.test(w);
+const isVerb = (w: string) => TEXT_VERBS.some(([, re]) => re.test(w));
 
 /** Runs of capitalised words after position `start`, up to the end of the clause. */
 function objectsAfter(words: string[], start: number): string[] {
@@ -46,7 +47,8 @@ function objectsAfter(words: string[], start: number): string[] {
   };
   for (let k = start; k < words.length && k < start + 10; k++) {
     const w = bare(words[k]);
-    if (BOUNDARY.test(w)) break;
+    // The next verb starts its own clause: "consumed a Frenzy Charge Gain 15% of Damage" consumes the charge, not a "Charge Gain".
+    if (BOUNDARY.test(w) || isVerb(w)) break;
     if (isName(w)) run.push(w);
     else flush();
     if (/[,;:]$/.test(words[k])) flush();
@@ -90,6 +92,9 @@ export function mechanicsOfLine(line: string): string[] {
     }
     for (const [verb, re] of TEXT_NOUNS) {
       if (!re.test(w)) continue;
+      // "Combo Gain", "Glory Generation and Attack Damage" name the gaining. "have consumed a Frenzy Charge Gain 15% of Damage"
+      // and "Supported Skills Gain 20% of Damage" use the verb: an amount or an article follows.
+      if (/^(?:[(+\d]|an?$|the$|up$)/i.test(words[k + 1] ?? "")) continue;
       const before = objectBefore(words, k);
       if (before) tags.push(`${verb}:${before}`);
     }
@@ -124,12 +129,21 @@ const QUERY_VERBS: [Verb, RegExp][] = [
   ["consume", /\b(?:consum\w*|us(?:e|es|ed|ing) up|spend\w*|spent|expend\w*|eat(?:s|ing)?)\b/],
   ["inflict", /\b(?:inflict\w*|appl(?:y|ies|ied|ying)|caus(?:e|es|ed|ing))\b/],
   ["create", /\b(?:creat\w*|mak(?:e|es|ing)|spawn\w*|summon\w*|rais(?:e|es|ed|ing)|conjur\w*)\b/],
-  ["gain", /\b(?:gain(?:s|ed|ing)?|generat(?:e|es|ed|ing)|grant(?:s|ed|ing)?|get(?:s|ting)?|gives?|giving|earn\w*|build(?:s|ing)? up)\b/],
+  ["gain", /\b(?:gain(?:s|ed|ing)?|generat(?:e|es|ed|ing|ion|ors?)|grant(?:s|ed|ing)?|get(?:s|ting)?|gives?|giving|gave|provid(?:e|es|ed|ing)|earn\w*|build(?:s|ing)? up)\b/],
 ];
 
 export function queryVerb(phrase: string): Verb | null {
   return QUERY_VERBS.find(([, re]) => re.test(phrase))?.[0] ?? null;
 }
 
+/** Words that start a condition in a query: "gain frenzy charges | on kill", "inflict shock | with a bow". */
+const QUERY_BOUNDARY = /\b(?:on|when|whenever|while|if|per|with|during|after|before|against|as|for|from|by|at|in|to)\b/;
+
+/** The part of the query the verb sits in, cut at the condition words around it. */
+export function verbClause(phrase: string, verb: Verb): string {
+  const re = QUERY_VERBS.find(([v]) => v === verb)![1];
+  return phrase.split(QUERY_BOUNDARY).find((part) => re.test(part)) ?? phrase;
+}
+
 /** Query words that are the verb itself, not what it acts on (tested against stems). */
-export const VERB_STEM = /^(?:consum|spend|spent|expend|gain|generat|grant|inflict|appl|caus|recover|regen|restor|leech|heal|refill|recoup|creat|make|making|spawn|summon|rais|conjur|remov|cleans|lose|losing|dispel|purg|earn|eat)/;
+export const VERB_STEM = /^(?:consum|spend|spent|expend|gain|generat|grant|inflict|appl|caus|recover|regen|restor|leech|heal|refill|recoup|creat|make|making|spawn|summon|rais|conjur|remov|cleans|lose|losing|dispel|purg|earn|eat|provid|up$)/;
