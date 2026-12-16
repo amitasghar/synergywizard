@@ -13,8 +13,20 @@ poe.ninja's builds data is not open to third parties (only its economy API is; c
    Questions must come from the entry's own game text: no meta claims ("strong", "league starter").
 3. Top up questions for new or changed entries: `node datagen/enrich-cli.ts todo F:/tmp/claude/enrich-todo`, Haiku agents with
    `datagen/enrich-prompt.md`, then `merge` and `embed`.
-4. Add each fixed search to the tests, run `npm test` and the scoring harness (`F:/tmp/claude/search-fix/enrich/score.ts`); nothing may drop.
+4. Add each fixed search to the tests, run `npm test`, `npm run probe` and the scoring harness (`F:/tmp/claude/search-fix/enrich/score.ts`); nothing may drop.
+   If the miss is a wording rather than one term ("X spender", "... for my titan"), add it as a template in `scripts/search-probe.ts`
+   so it is checked for every mechanic from then on, and `npm run probe:update` once it passes.
 5. Open a PR (or push a branch). Deploy only when the owner says so.
+
+## Before players find it
+
+- `npm run probe` (about 15 s): every mechanic the tagger reads from the data, asked for in every wording in
+  `scripts/search-probe.ts`, with class / ascendancy names and kind words added. Fails when a wording gets worse than
+  `scripts/search-probe.baseline.json`, or a must-pass wording fails more than 10%. The data cron runs it on new data
+  before publishing.
+- `src/search/lint.test.ts` (part of `npm test`): word forms that do not find their base word, player verbs the query side
+  does not read, and words the game uses as verbs that the tagger does not know.
+- All verbs live in one table, `VERBS` in `src/search/mechanics.ts`. Add a word there, not in several lists.
 
 ## One-time setup (owner)
 

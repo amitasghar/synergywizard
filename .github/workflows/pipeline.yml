@@ -44,11 +44,25 @@ jobs:
       - run: npm ci
 
       # Code is tested by scripts/deploy.mjs before every code deploy. Here the tests only guard the data build,
-      # so the Daily Boss tests (which play a year of bosses against the live data) can't hold back a new patch.
-      - run: npx vitest run --exclude src/boss/boss.test.ts
+      # so the Daily Boss tests (which play a year of bosses against the live data) and the word lints (which read
+      # every word of it) can't hold back a new patch.
+      - run: npx vitest run --exclude src/boss/boss.test.ts --exclude src/search/lint.test.ts
 
       - name: Build data
         run: node datagen/cli.ts ${{ inputs.force && '--force' || '' }} ${{ inputs.allow_shrink && '--allow-shrink' || '' }}
+
+      # Asks the search for every mechanic in the new data in every wording ("what gives X", "X generation", "... duelist")
+      # and compares with scripts/search-probe.baseline.json. A patch that rewords the game text so the search stops
+      # telling "gives" from "uses" fails here, before anything is committed or published. No AI, about a minute.
+      # If it fails: run `npm run data:force` and `npm run probe` locally, fix mechanics.ts / search.ts (or, when the
+      # new numbers are right, `npm run probe:update`), commit, and the next run publishes.
+      - name: Check search on the new data
+        run: |
+          if git diff --quiet public/data; then
+            echo "No data change, nothing to check"
+          else
+            node scripts/search-probe.ts --slack 0.05
+          fi
 
       - name: Commit data
         id: commit
