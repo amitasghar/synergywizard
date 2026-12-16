@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mechanicsOf, mechanicsOfLine, queryVerb, verbClause } from "./mechanics.ts";
+import { mechanicsOf, mechanicsOfLine, queryVerb, queryVerbOf, verbClause } from "./mechanics.ts";
 
 describe("mechanics", () => {
   it("reads verb and objects from a sentence", () => {
@@ -49,6 +49,25 @@ describe("mechanics", () => {
     expect(verbClause("gain frenzy charges on kill", "gain").trim()).toBe("gain frenzy charges");
     expect(verbClause("when i crit inflict shock", "inflict").trim()).toBe("i crit inflict shock");
     expect(verbClause("what gives me frenzy charges", "gain")).toBe("what gives me frenzy charges");
+  });
+
+  it("reads spawn, builds and what a skill causes", () => {
+    expect(mechanicsOfLine("enemies you kill have a chance to spawn a Life Remnant")).toContain("create:life remnant");
+    expect(mechanicsOfLine("While active, Attacking enemies builds Glory.")).toEqual(["gain:glory"]);
+    expect(mechanicsOfLine("Build Combo by successfully Striking Enemies with other skills.")).toEqual([]); // how its own resource fills, not a giver
+    expect(mechanicsOfLine("Stab forward with your weapon, causing Knockback and Stun buildup.")).toEqual(["inflict:knockback", "inflict:stun"]);
+    expect(mechanicsOfLine("The Strike will cause a Heavy Stun on enemies that are Primed for Stun.")).toEqual(["inflict:heavy stun"]);
+    expect(mechanicsOfLine("causing your Slam Skills to deal bonus Fire damage")).toEqual([]);
+  });
+
+  it("tells a sure verb from a word that only sometimes is one", () => {
+    expect(queryVerbOf("skills giving frenzy charges")).toEqual({ verb: "gain", weak: false });
+    expect(queryVerbOf("what uses power charges")).toEqual({ verb: "consume", weak: true });
+    expect(queryVerbOf("what can i use to gain rage")).toEqual({ verb: "gain", weak: false });
+    expect(queryVerb("get mana back")).toBe("recover");
+    expect(queryVerb("give enemies shock")).toBe("inflict");
+    expect(queryVerb("put poison on enemies")).toBe("inflict");
+    expect(queryVerb("sources of frenzy charges")).toBe("gain");
   });
 
   it("finds the verb a query asks about", () => {

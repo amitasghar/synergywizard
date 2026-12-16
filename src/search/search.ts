@@ -2,7 +2,7 @@
 //   keyword hits + plain-English intent ("protect" → Defensive) + embedding similarity.
 import type { Dataset, Entity, EntityKind } from "../data/types.ts";
 import { effectsForQuery } from "../data/effects.ts";
-import { mechanicsOf, queryVerb, verbClause, VERB_STEM } from "./mechanics.ts";
+import { isParticle, mechanicsOf, queryVerbOf, verbClause, verbWord, type Verb } from "./mechanics.ts";
 import { skillUsers, userInQuery, type SkillUser } from "./users.ts";
 
 export interface Filters {
@@ -70,7 +70,10 @@ export interface SearchIndex {
   mechanics: string[][];
   /** Entries that use skills themselves (Summon Squire), with the skills their text allows. See users.ts. */
   users: SkillUser[];
-  /** Class names in the data ("duelist"), lower-cased. No skill text names a class, so in a query they are context. */
+  /** Every word of 3+ letters in the data: tells "stunning" is "stun" and "dazing" is "daze". */
+  words: Set<string>;
+  /** Class and ascendancy names in the data ("duelist", "witchhunter", "blood mage"), lower-cased. In a query they say who
+   *  is asking: "frenzy charge generation witchhunter" is not a search for entries that hold the word. */
   classes: Set<string>;
 }
 
@@ -156,8 +159,11 @@ export function buildIndex(dataset: Dataset, vectors: Int8Array | null, qvectors
   );
   const vocab = new Map<string, number>();
   for (const hay of haystacks) for (const w of new Set(hay.split(/[^a-z]+/))) if (w.length >= 4) vocab.set(w, (vocab.get(w) ?? 0) + 1);
+  const words = new Set<string>();
+  for (const hay of haystacks) for (const w of hay.split(/[^a-z]+/)) if (w.length >= 3) words.add(w);
   const mechanics = dataset.entities.map((e) => mechanicsOf(e.text, e.stats));
-  return { dataset, vectors, qvectors, hasQ, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, mechanics, users: skillUsers(dataset.entities), classes: new Set(dataset.entities.flatMap((e) => (e.className ? [e.className.toLowerCase()] : []))) };
+  const classes = new Set(dataset.entities.flatMap((e) => [e.className, e.ascendancy].flatMap((n) => (n ? [n.toLowerCase()] : []))));
+  return { dataset, vectors, qvectors, hasQ, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, words, mechanics, users: skillUsers(dataset.entities), classes };
 }
 
 // "effects that consume ignite": the noun in front of "that" names nothing. "curse effect" keeps its word.
@@ -202,7 +208,7 @@ export const PLAYER_WORDS: Record<string, string> = {
   "use up": "consume", "uses up": "consume", "using up": "consume", spend: "spend|consume|expend", spends: "spend|consume|expend", spending: "spend|consume|expend", eat: "consume", eats: "consume", pop: "consume|explode|detonate",
   "blow up": "explode|detonate", "blows up": "explode|detonate", detonate: "detonate|explode|consume", detonates: "detonate|explode|consume",
   generate: "generate|gain|grant", generates: "generate|gain|grant", "gives me": "gain|grant|generate", "give me": "gain|grant|generate",
-  apply: "apply|inflict", applies: "apply|inflict", inflict: "inflict|apply", inflicts: "inflict|apply", proc: "trigger", procs: "trigger",
+  apply: "apply|inflict", applies: "apply|inflict", inflict: "inflict|apply", inflicts: "inflict|apply", proc: "trigger|proc", procs: "trigger|proc",
   spawn: "create|summon|raise", spawns: "create|summon|raise", summon: "summon|raise|create", summons: "minion", pets: "minion|companion", pet: "companion|minion",
   immune: "immune|cannot|unaffected", immunity: "immune|cannot|unaffected", "can't": "cannot", cant: "cannot", avoid: "avoid|cannot|immune|unaffected",
   "scales with": "per", "scaling with": "per", "for each": "per", "get rid of": "remove|lose", gain: "gain|grant|generate|recover", gains: "gain|grant|generate|recover", gaining: "gain|grant|generate|recover", vs: "against", versus: "against", conversion: "convert", "turn into": "convert", cleanse: "remove",
@@ -236,9 +242,48 @@ interface Term {
   optional: boolean;
   /** One of the "more of it" words: the query asks for a stat, not for something that does what its verb says. */
   amount: boolean;
+  /** The word as typed (after player wording is mapped to the game's). */
+  word: string;
+  /** The word is a verb ("generates", "uses"), not something a verb acts on. */
+  verb: boolean;
+  /** A verb the game does not write ("giving", "regain", "stack"): no entry has to contain it. */
+  verbOnly: boolean;
 }
 
-const sourceOf = (word: string) => WORD_FORMS[word] ?? WORD_FORMS[word.replace(/s$/, "")] ?? stem(word);
+const COMMON_FORM = 5;
+
+/**
+ * Forms the suffix rule gets wrong, settled by the game's own words: "stunning" / "pinned" double a letter the game's
+ * "Stun" / "Pin" lacks, and "dazing" / "raged" drop or keep an "e" that leaves too short a stem to cut.
+ */
+function vocabForm(index: SearchIndex, word: string): string | null {
+  // A form the game itself uses a lot is its own word: "Stunned" and "while moving" are states, not "Stun" or "move".
+  // "Stunning enemies" is the verb again, so a doubled "-ing" always goes back to its base.
+  const common = (index.vocab.get(word) ?? 0) >= COMMON_FORM;
+  const m = /^([a-z]{3,}?)(?:ing|ed|ers?)$/.exec(word);
+  if (m) {
+    const base = m[1];
+    const single = base.slice(0, -1);
+    if (/([b-df-hj-np-tv-z])\1$/.test(base) && index.words.has(single) && !single.startsWith(stem(word)) && (!common || word.endsWith("ing"))) return single;
+    if (!common && index.words.has(base + "e") && !(base + "e").startsWith(stem(word))) return `${base}(?:e|ing)`;
+  }
+  // "furies" / "copied": too short for the suffix rule to take "ies" off.
+  const y = /^([a-z]{3,})ie[sd]$/.exec(word);
+  if (y && !common && index.words.has(y[1] + "y") && !(y[1] + "y").startsWith(stem(word))) return `${y[1]}(?:y|ie)`;
+  // The other way round: "daze" has to find "Dazing", "rage" has to find "Raging".
+  if (!common && /^[a-z]{3,4}e$/.test(word) && stem(word) === word && index.words.has(word.slice(0, -1) + "ing")) return `${word.slice(0, -1)}(?:e|ing)`;
+  return null;
+}
+
+/** The regex source that finds every form of a query word in the data. */
+export const termSource = (index: SearchIndex, word: string) => WORD_FORMS[word] ?? WORD_FORMS[word.replace(/s$/, "")] ?? vocabForm(index, word) ?? stem(word);
+
+/** Words of a class or ascendancy name the query holds: "duelist", "witchhunter", and both words of "blood mage". */
+function contextWords(index: SearchIndex, phrase: string): Set<string> {
+  const out = new Set<string>();
+  for (const name of index.classes) if (new RegExp(`\\b${name}s?\\b`).test(phrase)) for (const w of name.split(" ")) out.add(w);
+  return out;
+}
 
 /** A word no entry contains is probably a typo: take the most used data word one slip away from it. */
 function correct(index: SearchIndex, word: string): string {
@@ -264,14 +309,17 @@ function oneSlipApart(a: string, b: string): boolean {
   return a.slice(i) === b.slice(i + 1);
 }
 
-function buildTerms(index: SearchIndex, tokens: string[]): Term[] {
+function buildTerms(index: SearchIndex, tokens: string[], who: Set<string>): Term[] {
+  const sourceOf = (word: string) => termSource(index, word);
   const terms = new Map<string, Term>();
   const context: Term[] = [];
   for (const token of tokens) {
     let alts = token.split("|").map((w) => w.replace(/[^a-z0-9]/g, "")).filter(Boolean);
     if (!alts.length) continue;
+    // Read before typo correction: "farm" is a verb players use, not a slip for "form".
+    const asVerb = alts.map(verbWord).find(Boolean);
     let src = alts.map(sourceOf).join("|");
-    if (alts.length === 1 && !index.haystacks.some((h) => new RegExp(`\\b${src}`).test(h))) {
+    if (alts.length === 1 && !asVerb && !index.haystacks.some((h) => new RegExp(`\\b${src}`).test(h))) {
       alts = [correct(index, alts[0])];
       src = sourceOf(alts[0]);
     }
@@ -279,10 +327,12 @@ function buildTerms(index: SearchIndex, tokens: string[]): Term[] {
     if (terms.has(s)) continue;
     const group = alts.length > 1 ? `(?:${src})` : src;
     const amount = alts.some((w) => OPTIONAL.has(w));
-    const term: Term = { stem: s, re: new RegExp(`\\b${group}`), start: new RegExp(`^${group}`), optional: amount, amount };
-    // "frenzy charge generation duelist", "for my witchhunter build": a class name, or a word no entry contains even after
-    // typo correction, says who is asking. No entry can hold it, so requiring it would leave nothing matching the rest.
-    if (alts.length === 1 && (index.classes.has(alts[0]) || index.classes.has(alts[0].replace(/s$/, "")) || !index.haystacks.some((h) => term.re.test(h)))) context.push(term);
+    const term: Term = { stem: s, re: new RegExp(`\\b${group}`), start: new RegExp(`^${group}`), optional: amount, amount, word: alts[0], verb: !!asVerb, verbOnly: alts.length === 1 && !!asVerb && !asVerb.inText };
+    // "frenzy charge generation duelist", "for my witchhunter build": a class or ascendancy name, or a word no entry contains
+    // even after typo correction, says who is asking. Requiring it would leave nothing (or only that ascendancy's own nodes)
+    // matching the rest. The name still counts as a matched word, so that ascendancy's entries get a small edge; a real
+    // preference would be a boost on e.ascendancy / e.className here in the scoring loop.
+    if (alts.length === 1 && (who.has(alts[0]) || who.has(alts[0].replace(/s$/, "")) || !index.haystacks.some((h) => term.re.test(h)))) context.push(term);
     terms.set(s, term);
   }
   const list = [...terms.values()];
@@ -291,6 +341,25 @@ function buildTerms(index: SearchIndex, tokens: string[]): Term[] {
   const generic = list.filter((t) => GENERIC_OBJECT.test(t.stem));
   if (list.filter((t) => !t.optional).length - generic.length >= 2) for (const t of generic) t.optional = true;
   return list;
+}
+
+/** What a query's verb acts on, and which of its words need not be in an entry. */
+function verbPlan(index: SearchIndex, terms: Term[], phrase: string, verb: Verb, who: Set<string>) {
+  const softAll = terms.filter((t) => t.verbOnly || isParticle(verb, t.word));
+  const soft = terms.some((t) => !t.optional && !softAll.includes(t)) ? softAll : [];
+  const need = terms.filter((t) => !t.optional && !soft.includes(t));
+  const acted = need.filter((t) => !t.verb && !isParticle(verb, t.word) && !KIND_STEM.test(t.stem));
+  // "give enemies shock", "put poison on targets": the enemies are who it lands on, not what is inflicted.
+  const named = acted.some((t) => !GENERIC_OBJECT.test(t.stem)) ? acted.filter((t) => !GENERIC_OBJECT.test(t.stem)) : acted;
+  // "gain frenzy charges on kill", "inflict shock with a bow": the verb acts on the words of its own clause, the rest is
+  // a condition. An entry that gains Frenzy Charges some other way still does what was asked, just not as exactly.
+  const inClause = new Set(buildTerms(index, tokenize(verbClause(phrase, verb)), who).map((t) => t.stem));
+  const direct = named.filter((t) => inClause.has(t.stem));
+  const objects = direct.length ? direct : named;
+  const want = objects.length >= 1 && objects.length <= 3;
+  const prefix = `${verb}:`;
+  const does = (tags: string[]) => tags.some((m) => m.startsWith(prefix) && objects.every((t) => t.re.test(m.slice(prefix.length))));
+  return { soft, named, objects, want, does, direct: direct.length > 0 };
 }
 
 /** 1 when the query's words sit next to each other in `seg`, falling to 0.7 as other words come between them. */
@@ -395,7 +464,19 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
     return { ...search(index, { query: asked.rest, filters, queryVector, limit, only: asked.user.allows }), user };
   }
   const phrase = query.trim().toLowerCase();
-  const terms = buildTerms(index, tokenize(query));
+  const who = contextWords(index, phrase);
+  const terms = buildTerms(index, tokenize(query), who);
+  // "what gives me frenzy charges": a verb, and the words it acts on.
+  // Not with "more" / "increased": "get more damage" asks for a stat, not for something that grants damage.
+  const verbAsked = terms.some((t) => t.amount) ? null : queryVerbOf(phrase);
+  let plan = verbAsked ? verbPlan(index, terms, phrase, verbAsked.verb, who) : null;
+  // "what uses power charges" means consume because entries do consume them. "what can i use with a bow" finds nothing
+  // that consumes a bow, and "proc on freeze" names a moment, not something to inflict: there the word is just a word.
+  if (plan && verbAsked!.weak && !(plan.want && plan.direct && index.mechanics.some((tags) => plan!.does(tags)))) plan = null;
+  const verb: Verb | null = plan ? verbAsked!.verb : null;
+  // "skills giving frenzy charges", "regain mana", "how to stack rage", "get mana back": the game writes "grants", "recover",
+  // "gain". The player's verb says what to look for; an entry does not have to contain it.
+  if (plan) for (const t of plan.soft) t.optional = true;
   const need = terms.filter((t) => !t.optional);
   // Gem tags and weapon types are fields, not prose: "warcry skills", "crossbow attacks".
   const namesKind = NAMES_KIND.test(phrase);
@@ -405,16 +486,9 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const wantTags = TAG_WORDS.filter(([re]) => re.test(phrase)).flatMap(([, t]) => t);
   const wantClasses = CLASS_WORDS.filter(([re]) => re.test(phrase)).flatMap(([, c]) => c);
   const semantic = !!(queryVector && index.vectors && phrase);
-  // "what gives me frenzy charges": a verb, and the words it acts on.
-  // Not with "more" / "increased": "get more damage" asks for a stat, not for something that grants damage.
-  const verb = terms.some((t) => t.amount) ? null : queryVerb(phrase);
-  const named = verb ? need.filter((t) => !VERB_STEM.test(t.stem) && !KIND_STEM.test(t.stem)) : [];
-  // "gain frenzy charges on kill", "inflict shock with a bow": the verb acts on the words of its own clause, the rest is
-  // a condition. An entry that gains Frenzy Charges some other way still does what was asked, just not as exactly.
-  const inClause = verb ? new Set(buildTerms(index, tokenize(verbClause(phrase, verb))).map((t) => t.stem)) : null;
-  const direct = named.filter((t) => inClause!.has(t.stem));
-  const objects = direct.length ? direct : named;
-  const wantMechanic = verb && objects.length >= 1 && objects.length <= 3 ? `${verb}:` : null;
+  const named = plan?.named ?? [];
+  const objects = plan?.objects ?? [];
+  const wantMechanic = plan?.want ? `${verb}:` : null;
   const conditional = objects.length < named.length;
 
   const hits: Hit[] = [];

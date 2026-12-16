@@ -390,6 +390,67 @@ describe("1.0 wording", () => {
   });
 });
 
+describe("verbs and names, however they are worded", () => {
+  const entities = [
+    entity({ name: "Combat Frenzy", text: "While active, grants you a Frenzy Charge when you Freeze an enemy." }),
+    entity({ name: "Blood Rage", text: "Gain a Frenzy Charge on kill." }),
+    entity({ name: "Eviscerate", text: "Consumes your Frenzy Charges on use to add additional repeats." }),
+    entity({ name: "Perpetual Motion", kind: "support", text: "Supported Skills have a chance to not consume Frenzy Charges." }),
+    entity({ name: "Lingering Fury", kind: "passive", stats: ["20% increased Frenzy Charge Duration"] }),
+    entity({ name: "Zealous Inquisition", kind: "ascendancy", ascendancy: "Witchhunter", className: "Mercenary", stats: ["Enemies you kill explode"] }),
+    entity({ name: "Sanguimancy", kind: "ascendancy", ascendancy: "Blood Mage", className: "Witch", stats: ["Skills cost Life instead of Mana"] }),
+    entity({ name: "Mana Siphon", text: "Recover Mana when you Hit a Cursed enemy." }),
+    entity({ name: "Mana Mastery", kind: "passive", stats: ["12% increased maximum Mana"] }),
+    entity({ name: "Hexblast", text: "Removes a Curse from the target to deal Chaos damage." }),
+    entity({ name: "Curse Effect", kind: "passive", stats: ["10% increased Curse Magnitudes"] }),
+    entity({ name: "Arc", text: "An arc of Lightning that Chains. Inflicts Shock on Hit." }),
+    entity({ name: "Shock Duration", kind: "passive", stats: ["20% increased Shock Duration"] }),
+    entity({ name: "Life Remnants", text: "While active, enemies you kill have a chance to spawn a Life Remnant." }),
+    entity({ name: "Remnant Potency", kind: "passive", stats: ["Remnants have 10% increased effect"] }),
+    entity({ name: "Shield Charge", text: "Charge at a target, causing Knockback and Stun buildup." }),
+    entity({ name: "Stomp", text: "Stuns enemies around you." }),
+    entity({ name: "Daze Mastery", kind: "passive", stats: ["Daze enemies on Hit", "8% increased Rage cost efficiency"] }),
+    entity({ name: "Bow Shot", text: "Fire an arrow.", weapons: ["bow"], tags: ["attack"] }),
+  ];
+  const idx = buildIndex({ ...dataset, entities }, null);
+  const names = (query: string) => search(idx, { query, filters: emptyFilters() }).hits.map((h) => h.entity.name);
+  const givers = (query: string) => names(query).slice(0, 2).sort();
+
+  it("treats an ascendancy name as who is asking, like a class name", () => {
+    expect(givers("frenzy charge generation witchhunter")).toEqual(["Blood Rage", "Combat Frenzy"]);
+    expect(givers("gain frenzy charges blood mage")).toEqual(["Blood Rage", "Combat Frenzy"]);
+    // On its own the name is still a search for that ascendancy.
+    expect(names("witchhunter")[0]).toBe("Zealous Inquisition");
+  });
+
+  it("reads verbs the game never writes", () => {
+    expect(givers("skills giving frenzy charges")).toEqual(["Blood Rage", "Combat Frenzy"]);
+    expect(givers("sources of frenzy charges")).toEqual(["Blood Rage", "Combat Frenzy"]);
+    expect(givers("how to stack frenzy charges")).toEqual(["Blood Rage", "Combat Frenzy"]);
+    expect(givers("farm frenzy charges")).toEqual(["Blood Rage", "Combat Frenzy"]);
+    expect(names("what uses frenzy charges")[0]).toBe("Eviscerate");
+    expect(names("regain mana")[0]).toBe("Mana Siphon");
+    expect(names("get mana back")[0]).toBe("Mana Siphon");
+    expect(names("strip curses")[0]).toBe("Hexblast");
+    expect(names("clear curses")[0]).toBe("Hexblast");
+    expect(names("proc shock")[0]).toBe("Arc");
+    expect(names("put shock on enemies")[0]).toBe("Arc");
+    expect(names("give enemies shock")[0]).toBe("Arc");
+    expect(names("spawn remnants")[0]).toBe("Life Remnants");
+  });
+
+  it("keeps a sometimes-verb a plain word when nothing does it", () => {
+    // Nothing consumes a bow: "use" is not "consume" here.
+    expect(names("what can i use with a bow")[0]).toBe("Bow Shot");
+  });
+
+  it("finds the base word from forms the suffix rule cannot cut", () => {
+    expect(names("stunning enemies").slice(0, 2).sort()).toEqual(["Shield Charge", "Stomp"]);
+    expect(names("dazing enemies")[0]).toBe("Daze Mastery");
+    expect(names("raging")).toContain("Daze Mastery");
+  });
+});
+
 describe("1.0 effects", () => {
   it("calls a named Debuff a debuff, but not debuffs on the player", () => {
     expect(effectsForText("Inflicts the Engulfed in Darkness Debuff")).toContain("debuff");
