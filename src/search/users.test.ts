@@ -17,7 +17,7 @@ describe("skills for a skill user", () => {
   it.skipIf(!dataset.entities.some((e) => e.name === "Summon Squire"))("skills for my squire: melee attacks, warcries and marks, not the squire itself", () => {
     for (const q of ["skills for my squire", "what can my squire use", "squire skills", "skills for squire"]) {
       const r = names(q);
-      expect(r.user?.name, q).toBe("Summon Squire");
+      expect(r.scope?.name, q).toBe("Summon Squire");
       const got = r.hits.map((h) => h.entity);
       expect(got.length, q).toBeGreaterThan(20);
       expect(got.some((e) => e.name === "Summon Squire"), q).toBe(false);
@@ -34,11 +34,11 @@ describe("skills for a skill user", () => {
 
   it.skipIf(!dataset.entities.some((e) => e.name === "Summon Squire"))("keeps the rest of the query: fire skills for my squire", () => {
     const r = names("fire skills for my squire");
-    expect(r.user?.name).toBe("Summon Squire");
+    expect(r.scope?.name).toBe("Summon Squire");
     expect(r.hits.slice(0, 5).some((h) => h.entity.tags.includes("fire"))).toBe(true);
   });
 
   it("a plain question about the squire stays a normal search", () => {
-    expect(names("squire takes less damage").user).toBeUndefined();
+    expect(names("squire takes less damage").scope).toBeUndefined();
   });
 });

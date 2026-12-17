@@ -21,6 +21,11 @@ export interface Entity {
   count?: number;
   /** Recommended support gem names (from game data). */
   supports?: string[];
+  /** Skill gems: the game's own skill types ("Attack", "Melee", "Bow"…), one list per skill the gem grants. */
+  skillTypes?: string[][];
+  /** Support gems: the skill types the game lets it support, in the game's postfix form ("Attack Bow AND" = a bow attack;
+   *  several values left on the stack = any of them). `exclude` rules a skill out the same way. See search/scope.ts. */
+  supportRule?: { allow: string[]; exclude?: string[] };
   /** Uniques: item class ("Body Armour") and base type ("Iron Greaves"). */
   itemClass?: string;
   base?: string;

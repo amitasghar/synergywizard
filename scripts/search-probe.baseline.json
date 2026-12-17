@@ -1,8 +1,100 @@
 {
-  "dataVersion": "1.0.0.4.3",
+  "dataVersion": "1.0.0.5.2",
   "mechanics": 49,
-  "probes": 772,
+  "probes": 7223,
   "templates": {
+    "scope/supports-for": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/supports-best-gems-for": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/supports-go-with": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/supports-name-first": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/supports-for-my": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/supports-goal": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/supports-goal-first": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/supports-goal-class": {
+      "n": 561,
+      "fail": 0
+    },
+    "scope/target-class": {
+      "n": 561,
+      "fail": 17
+    },
+    "class/after": {
+      "n": 70,
+      "fail": 0
+    },
+    "class/for-my": {
+      "n": 70,
+      "fail": 0
+    },
+    "class/first": {
+      "n": 70,
+      "fail": 0
+    },
+    "class/ascendancy-nodes": {
+      "n": 70,
+      "fail": 0
+    },
+    "class/ascendancy-after": {
+      "n": 182,
+      "fail": 0
+    },
+    "class/ascendancy-for-my": {
+      "n": 182,
+      "fail": 0
+    },
+    "class/ascendancy-first": {
+      "n": 182,
+      "fail": 0
+    },
+    "class/ascendancy-ascendancy-nodes": {
+      "n": 182,
+      "fail": 0
+    },
+    "kind/only-that": {
+      "n": 77,
+      "fail": 0
+    },
+    "kind/only-for": {
+      "n": 77,
+      "fail": 0
+    },
+    "kind/only-last": {
+      "n": 77,
+      "fail": 0
+    },
+    "kind/only-with": {
+      "n": 77,
+      "fail": 0
+    },
+    "kind/only-class": {
+      "n": 77,
+      "fail": 0
+    },
+    "kind/not-a-kind": {
+      "n": 9,
+      "fail": 0
+    },
     "consume/canon": {
       "n": 14,
       "fail": 0
@@ -53,7 +145,7 @@
     },
     "context/ascendancy": {
       "n": 49,
-      "fail": 1
+      "fail": 0
     },
     "context/ascendancy-two-words": {
       "n": 49,
@@ -61,7 +153,7 @@
     },
     "kind/support": {
       "n": 32,
-      "fail": 4
+      "fail": 0
     },
     "kind/passive": {
       "n": 16,
@@ -85,7 +177,7 @@
     },
     "gain/that-give": {
       "n": 13,
-      "fail": 1
+      "fail": 0
     },
     "gain/what-gives": {
       "n": 13,
@@ -109,7 +201,7 @@
     },
     "gain/giving": {
       "n": 13,
-      "fail": 1
+      "fail": 0
     },
     "gain/sources": {
       "n": 13,
@@ -129,7 +221,7 @@
     },
     "kind/unique": {
       "n": 8,
-      "fail": 3
+      "fail": 0
     },
     "remove/canon": {
       "n": 6,
@@ -145,7 +237,7 @@
     },
     "remove/that": {
       "n": 6,
-      "fail": 2
+      "fail": 0
     },
     "remove/strip": {
       "n": 6,

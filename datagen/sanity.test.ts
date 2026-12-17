@@ -3,7 +3,7 @@ import type { Entity } from "../src/data/types.ts";
 import { checkSanity } from "./sanity.ts";
 
 const make = (kind: Entity["kind"], n: number): Entity[] =>
-  Array.from({ length: n }, (_, i) => ({ id: kind + i, kind, name: kind + i, text: "t", stats: [], tags: [], damage: [], weapons: [], effects: [] }));
+  Array.from({ length: n }, (_, i) => ({ id: kind + i, kind, name: kind + i, text: "t", stats: [], tags: [], damage: [], weapons: [], effects: [], ...(kind === "support" ? { supportRule: { allow: ["Attack"] } } : {}) }));
 
 const full = (): Entity[] => [
   ...make("skill", 250),
@@ -15,6 +15,11 @@ const full = (): Entity[] => [
 ];
 
 describe("checkSanity", () => {
+  it("reports supports that lost their support rules (the export changed shape)", () => {
+    const data = full().map((e) => ({ ...e, supportRule: undefined }));
+    expect(checkSanity(null, data).some((p) => p.includes("support rule"))).toBe(true);
+  });
+
   it("accepts a dataset that meets the minimums and matches the previous one", () => {
     const data = full();
     expect(checkSanity(data, data)).toEqual([]);

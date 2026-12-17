@@ -20,6 +20,8 @@ interface RawStatSet {
 
 export interface RawSkill {
   active_skill?: { description?: string; display_name?: string; types?: string[] };
+  /** Supports: which skill types it can go on, as the game stores it (postfix: "Attack Bow AND"). */
+  support_gem?: { allowed_types?: string[]; excluded_types?: string[] };
   stat_sets?: RawStatSet[];
 }
 
@@ -108,7 +110,7 @@ function unique<T>(xs: T[]): T[] {
   return [...new Set(xs)];
 }
 
-function gemEntities(data: RawData): Entity[] {
+export function gemEntities(data: RawData): Entity[] {
   const nameById = new Map<string, string>();
   for (const [key, gem] of Object.entries(data.gems)) {
     nameById.set(key, gem.base_item.display_name);
@@ -150,6 +152,14 @@ function gemEntities(data: RawData): Entity[] {
       supports: unique((gem.recommended_supports ?? []).map((id) => nameById.get(id)).filter((n): n is string => !!n && !HIDDEN_NAME.test(n))),
     };
     if (!entity.supports?.length) delete entity.supports;
+    // What the game itself checks when a support is socketed: the skill's types against the support's rule.
+    if (kind === "support") {
+      const rule = skills.map((s) => s.support_gem).find(Boolean);
+      if (rule) entity.supportRule = { allow: rule.allowed_types ?? [], ...(rule.excluded_types?.length ? { exclude: rule.excluded_types } : {}) };
+    } else {
+      const sets = new Map(skills.flatMap((s) => (s.active_skill?.types?.length ? [[[...s.active_skill.types].sort().join(","), s.active_skill.types] as const] : [])));
+      if (sets.size) entity.skillTypes = [...sets.values()];
+    }
     if (!entity.attribute) delete entity.attribute;
 
     // Several gems share a display name (weapon basic attacks, spirit variants); keep the richest.

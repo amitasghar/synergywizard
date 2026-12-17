@@ -4,7 +4,7 @@ import { adConfig } from "./ads/config.ts";
 import { mustAsk, track } from "./api/analytics.ts";
 import { useDebouncedValue } from "./hooks/useDebouncedValue.ts";
 import { useEmbedder } from "./hooks/useEmbedder.ts";
-import { emptyFilters, matchesFilters, parseQuery, search, type Filters } from "./search/search.ts";
+import { emptyFilters, matchesFilters, parseQuery, rankText, search, type Filters } from "./search/search.ts";
 import { readUrl, writeUrl } from "./search/url.ts";
 import { useDataset } from "./search/useDataset.ts";
 import { AdSlot } from "./ui/AdSlot.tsx";
@@ -74,6 +74,14 @@ const EXAMPLES_1_0 = [
   "freeze enemies in place",
 ];
 const PAGE = 40;
+
+const KIND_PLURAL: Record<string, string> = { skill: "skill gems", spirit: "spirit gems", support: "support gems", notable: "notables", keystone: "keystones", passive: "small passives", ascendancy: "ascendancy nodes", unique: "uniques" };
+/** "skill gems and spirit gems", for the note that says which kinds a search was narrowed to. */
+function kindsLabel(kinds: string[]): string {
+  const names = kinds.map((k) => KIND_PLURAL[k] ?? k);
+  if (names.length === 3 && ["notable", "keystone", "passive"].every((k) => kinds.includes(k))) return "passives";
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+}
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -183,7 +191,10 @@ export default function App(): React.ReactElement {
   }, [debounced, filters, bossDay]);
 
   // `-word` exclusions filter results; they stay out of the embedding.
-  const meaning = useMemo(() => parseQuery(debounced).text, [debounced]);
+  // With "supports for charged slash" in it, only the rest ("more damage") says what to rank by.
+  const meaning = useMemo(() => (data.status === "ready" ? rankText(data.index, debounced) : parseQuery(debounced).text), [data, debounced]);
+  // The query this was pressed for: "skills that …" lists only skills until the player asks for every kind.
+  const [anyKindFor, setAnyKindFor] = useState<string | null>(null);
 
   useEffect(() => {
     const q = meaning;
@@ -204,8 +215,8 @@ export default function App(): React.ReactElement {
       return { hits: all.slice(0, limit).map((entity) => ({ entity, score: 0 })), total: all.length };
     }
     const vec = queryVector && queryVector.q === meaning ? queryVector.v : null;
-    return search(data.index, { query: debounced, filters, queryVector: vec, limit });
-  }, [data, debounced, meaning, filters, queryVector, limit, bossFilter, boss]);
+    return search(data.index, { query: debounced, filters, queryVector: vec, limit, anyKind: anyKindFor === debounced });
+  }, [data, debounced, meaning, filters, queryVector, limit, bossFilter, boss, anyKindFor]);
 
   // One "search" event per settled search (not per pause while typing), with what came back, so weak searches
   // can be found later: literal_hits 0 and a low top_score mean nothing really matched.
@@ -220,7 +231,7 @@ export default function App(): React.ReactElement {
         results: results.total,
         literal_hits: "literal" in results ? results.literal ?? 0 : 0,
         top_score: "top" in results && typeof results.top === "number" ? Math.round(results.top * 10) / 10 : 0,
-        rule: "user" in results && results.user ? results.user.name : "",
+        rule: "scope" in results && results.scope ? results.scope.name : "",
       });
     }, 1500);
     return () => window.clearTimeout(t);
@@ -495,9 +506,32 @@ export default function App(): React.ReactElement {
                 <button type="button" className="link-btn" onClick={() => setBossFilter(null)}>✕ show everything</button>
               </div>
             )}
-            {results && "user" in results && results.user && debounced.trim() && view === "search" && (
+            {results && "scope" in results && results.scope && debounced.trim() && view === "search" && (
               <div className="mt-1 px-2 py-1 bg-[#fff7b0] border border-[#b8860b] text-[13px] font-ui" role="status">
-                🛡️ Skills your {results.user.name.replace(/^(?:summon|raise|call|create)\s+/i, "")} can use. <b>{results.user.name}</b> says: “Can only use {results.user.rule}” ({results.total})
+                {results.scope.type === "skills" && (
+                  <>🛡️ Skills your {results.scope.name.replace(/^(?:summon|raise|call|create)\s+/i, "")} can use. <b>{results.scope.name}</b> says: “Can only use {results.scope.rule}” ({results.total})</>
+                )}
+                {results.scope.type === "supports" && (
+                  <>💎 Supports that work with <b>{results.scope.name}</b> ({results.total}). Supports the game won't let you socket with it are left out.</>
+                )}
+                {results.scope.type === "target" && (
+                  <>🎯 Results for <b>{results.scope.name}</b>: supports that can't go with it are left out.</>
+                )}
+              </div>
+            )}
+            {results && "kinds" in results && results.kinds && debounced.trim() && view === "search" && !filters.kinds.length && (
+              <div className="mt-1 flex flex-wrap items-center gap-2 px-2 py-1 bg-[#eef3ff] border border-[#7a8fc2] text-[13px] font-ui" role="status">
+                {anyKindFor === debounced ? (
+                  <>
+                    <span>Showing every kind.</span>
+                    <button type="button" className="link-btn" onClick={() => setAnyKindFor(null)}>only {kindsLabel(results.kinds)}</button>
+                  </>
+                ) : (
+                  <>
+                    <span>Only <b>{kindsLabel(results.kinds)}</b> are listed, because you asked for them.</span>
+                    <button type="button" className="link-btn" onClick={() => { track("filter_use", { group: "any_kind", value: debounced.trim() }); setAnyKindFor(debounced); }}>show every kind</button>
+                  </>
+                )}
               </div>
             )}
             <div className="sunken-panel mt-1 bg-white" style={{ maxHeight: "none", overflow: "visible" }}>

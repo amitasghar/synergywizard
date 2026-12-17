@@ -1,9 +1,13 @@
-// Hybrid search over the static dataset, all in the browser:
-//   keyword hits + plain-English intent ("protect" → Defensive) + embedding similarity.
+// Search over the static dataset, all in the browser, in two steps:
+//   1. intent.ts reads the query into slots (the kind asked for, the skill the results are for, the class) and each
+//      slot is a filter: what it rules out is not listed.
+//   2. what is left is ranked here by the rest of the query: keyword hits + what the entry does ("gain:frenzy charge",
+//      mechanics.ts) + plain-English intent ("protect" → Defensive) + embedding similarity.
 import type { Dataset, Entity, EntityKind } from "../data/types.ts";
 import { effectsForQuery } from "../data/effects.ts";
 import { isParticle, mechanicsOf, queryVerbOf, verbClause, verbWord, type Verb } from "./mechanics.ts";
-import { skillUsers, userInQuery, type SkillUser } from "./users.ts";
+import { skillUsers } from "./users.ts";
+import { buildIntentIndex, parseIntent, withKinds, type Intent, type IntentIndex } from "./intent.ts";
 
 export interface Filters {
   kinds: EntityKind[];
@@ -68,8 +72,8 @@ export interface SearchIndex {
   vocab: Map<string, number>;
   /** Per entity: what it does, as "verb:object" ("consume:ignite"), read from its text. See mechanics.ts. */
   mechanics: string[][];
-  /** Entries that use skills themselves (Summon Squire), with the skills their text allows. See users.ts. */
-  users: SkillUser[];
+  /** What reading a query into slots needs: skill gem names, class names, skill users. See intent.ts. */
+  intent: IntentIndex;
   /** Every word of 3+ letters in the data: tells "stunning" is "stun" and "dazing" is "daze". */
   words: Set<string>;
   /** Class and ascendancy names in the data ("duelist", "witchhunter", "blood mage"), lower-cased. In a query they say who
@@ -131,7 +135,8 @@ const TOGETHER = 0.7;
 const TOGETHER_MAX_WORDS = 3;
 // Four or five words still count, but only side by side.
 const TOGETHER_MAX_WORDS_TIGHT = 5;
-// The player typed "skills" / "supports" / "passives": that kind leads, and so do entries carrying the named gem tag or weapon.
+// The player typed "skills": skill gems lead, and so do entries carrying the named gem tag or weapon. ("supports",
+// "passives", "uniques" and the other sure kind words are filters, see intent.ts; "skills" is used too loosely for that.)
 // The entry does what the query's verb asks ("inflict shock" → "Shocks enemies"): worth as much as TOGETHER, plus a
 // step so it leads entries that only mention the same words ("Shock Duration", "Frenzy Charge Duration").
 const MECHANIC = 0.7;
@@ -139,6 +144,9 @@ const MECHANIC_OVER_MENTION = 0.3;
 // The entry does it, but the query also named a condition ("gain frenzy charges on kill") this entry does not mention.
 const MECHANIC_ANYHOW = 0.35;
 const KIND_NAMED_BOOST = 0.35;
+// "more" is the game's word for a multiplier ("deal 25% more Attack Damage"): a line that says "more" of what was asked
+// leads lines that say "increased".
+const MORE_LINE = 0.2;
 const FIELD_BOOST = 0.3;
 
 export function buildIndex(dataset: Dataset, vectors: Int8Array | null, qvectors: Int8Array | null = null): SearchIndex {
@@ -163,7 +171,7 @@ export function buildIndex(dataset: Dataset, vectors: Int8Array | null, qvectors
   for (const hay of haystacks) for (const w of hay.split(/[^a-z]+/)) if (w.length >= 3) words.add(w);
   const mechanics = dataset.entities.map((e) => mechanicsOf(e.text, e.stats));
   const classes = new Set(dataset.entities.flatMap((e) => [e.className, e.ascendancy].flatMap((n) => (n ? [n.toLowerCase()] : []))));
-  return { dataset, vectors, qvectors, hasQ, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, words, mechanics, users: skillUsers(dataset.entities), classes };
+  return { dataset, vectors, qvectors, hasQ, haystacks, names: dataset.entities.map((e) => e.name.toLowerCase()), segments, vocab, words, mechanics, intent: buildIntentIndex(dataset.entities, haystacks, skillUsers(dataset.entities)), classes };
 }
 
 // "effects that consume ignite": the noun in front of "that" names nothing. "curse effect" keeps its word.
@@ -221,6 +229,8 @@ export const PLAYER_WORDS: Record<string, string> = {
   mob: "monster|enemy|target", mobs: "monster|enemy|target", foe: "enemy|target", foes: "enemy|target", boss: "boss|unique", bosses: "boss|unique",
   // 1.0 wording: Stealth, Ambushing, Shades, Weapon Sets, Killstreak, Sand Disks
   invisible: "stealth|invisible", invisibility: "stealth|invisibility", "sneak attack": "ambush", backstab: "ambush|backstab", backstabs: "ambush|backstab",
+  // Says what the damage is for, not a word an entry has to hold; the meaning model still reads it.
+  "single target": "",
   clone: "shade|clone", clones: "shade|clone", "weapon swap": "weapon set", "kill streak": "killstreak", disc: "disk", discs: "disk",
 };
 const PLAYER_KEYS = Object.keys(PLAYER_WORDS).sort((a, b) => b.length - a.length);
@@ -432,11 +442,21 @@ export function cosine(vectors: Int8Array, i: number, dims: number, q: ArrayLike
 export interface SearchOptions {
   query: string;
   filters: Filters;
-  /** Normalised embedding of `parseQuery(query).text`; omit for keyword-only search. */
+  /** Normalised embedding of `rankText(index, query)`; omit for keyword-only search. */
   queryVector?: ArrayLike<number> | null;
   limit?: number;
-  /** Only entries this accepts can match (set when the query names a skill user). */
-  only?: (e: Entity) => boolean;
+  /** List every kind even when the query names one ("skills that …"): the player asked to see the rest. */
+  anyKind?: boolean;
+}
+
+/** What the search understood the query to ask for, beyond its words. Shown above the results. */
+export interface Understood {
+  /** "supports": supports that go with the skill named. "skills": skills the thing named can use. "target": results for the skill named. */
+  type: "supports" | "skills" | "target";
+  /** The entry named: Charged Slash, Summon Squire. */
+  name: string;
+  /** The game's wording of the rule, when its text gives one. */
+  rule: string;
 }
 
 export interface SearchResult {
@@ -446,23 +466,51 @@ export interface SearchResult {
   literal?: number;
   /** The best score, for analytics: how confident the top result is. */
   top?: number;
-  /** The query asked for skills *for* something ("skills for my squire"): who, and the rule its text gives. */
-  user?: { name: string; rule: string };
+  /** The query named something the results are for ("supports for charged slash", "skills for my squire"). */
+  scope?: Understood;
+  /** Kinds the query asked for by name ("supports that …"): nothing else is listed, unless `anyKind` was set or that
+   *  kind had no match at all. */
+  kinds?: EntityKind[];
 }
 
-export function search(index: SearchIndex, { query: raw, filters: f, queryVector, limit = 60, only }: SearchOptions): SearchResult {
-  const { entities, dims } = index.dataset;
-  const { text: query, exclude } = parseQuery(raw);
-  const filters = exclude.length ? { ...f, hide: [...f.hide, ...exclude] } : f;
-  const asked = only ? null : userInQuery(index.users, query.toLowerCase());
-  if (asked) {
-    const user = { name: asked.user.source.name, rule: asked.user.rule };
-    if (!asked.rest) {
-      const all = entities.filter((e) => asked.user.allows(e) && matchesFilters(e, filters)).sort((a, b) => a.name.localeCompare(b.name));
-      return { hits: all.slice(0, limit).map((entity) => ({ entity, score: 0 })), total: all.length, literal: all.length, user };
-    }
-    return { ...search(index, { query: asked.rest, filters, queryVector, limit, only: asked.user.allows }), user };
+/** The words of a query the results are ranked by: the query without the part that only says what they are for
+ *  ("more damage" of "supports to give more damage for charged slash"). This is the text to embed. */
+export function rankText(index: SearchIndex, query: string): string {
+  const { text } = parseQuery(query);
+  const intent = parseIntent(index.intent, text.toLowerCase());
+  return intent.scope ? intent.rest : text;
+}
+
+export function search(index: SearchIndex, options: SearchOptions): SearchResult {
+  const { text, exclude } = parseQuery(options.query);
+  const read = parseIntent(index.intent, text.toLowerCase());
+  const intent = options.anyKind && read.kinds ? withKinds(read, null) : read;
+  const filters = exclude.length ? { ...options.filters, hide: [...options.filters.hide, ...exclude] } : options.filters;
+  const scope: Understood | undefined = intent.scope ? { type: intent.scope.type, name: intent.scope.source.name, rule: intent.scope.rule } : undefined;
+  const extra = { ...(scope ? { scope } : {}), ...(read.kinds ? { kinds: read.kinds } : {}) };
+  const limit = options.limit ?? 60;
+  if (intent.scope && !intent.rest) {
+    // "supports for charged slash" and nothing more: all of them, the game's own suggestions first.
+    const order = [...(intent.scope.suggested ?? [])];
+    const place = (e: Entity) => (order.indexOf(e.name) + 1 || order.length + 1);
+    const all = index.dataset.entities.filter((e) => intent.allows(e) && matchesFilters(e, filters)).sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
+    return { hits: all.slice(0, limit).map((entity) => ({ entity, score: 0 })), total: all.length, literal: all.length, ...extra };
   }
+  const query = intent.scope ? intent.rest : text;
+  const ranked = rank(index, query, filters, options.queryVector, limit, intent);
+  // A kind nothing matches in ("keystones that …" without the meaning model): better the other kinds than an empty page.
+  if (!ranked.hits.length && intent.kinds) return rank(index, query, filters, options.queryVector, limit, withKinds(intent, null));
+  return { ...ranked, ...extra };
+}
+
+// The game's own suggested supports for the skill named lead entries that match the rest of the query equally well.
+const SUGGESTED = 0.12;
+
+function rank(index: SearchIndex, query: string, filters: Filters, queryVector: ArrayLike<number> | null | undefined, limit: number, intent: Intent): SearchResult {
+  const { entities, dims } = index.dataset;
+  const only = intent.allows;
+  const suggested = intent.scope?.suggested;
+
   const phrase = query.trim().toLowerCase();
   const who = contextWords(index, phrase);
   const terms = buildTerms(index, tokenize(query), who);
@@ -490,6 +538,7 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const objects = plan?.objects ?? [];
   const wantMechanic = plan?.want ? `${verb}:` : null;
   const conditional = objects.length < named.length;
+  const wantsMore = /\bmore\b/.test(phrase) && need.length > 0 && need.length <= TOGETHER_MAX_WORDS;
 
   const hits: Hit[] = [];
   // Best score before the together boost: the cutoff hangs off this, so a couple of boosted entries can't cut the list short.
@@ -497,7 +546,7 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
   const literal = new Set<Entity>();
   for (let i = 0; i < entities.length; i++) {
     const e = entities[i];
-    if (!matchesFilters(e, filters) || (only && !only(e))) continue;
+    if (!matchesFilters(e, filters) || !only(e)) continue;
     if (!phrase) {
       hits.push({ entity: e, score: 0 });
       continue;
@@ -512,6 +561,8 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
     const classBoost = e.kind === "unique" && wantClasses.length ? (wantClasses.some((c) => e.tags.includes(c)) ? 0.2 : 0.05) : 0;
     // Small passives repeat the same stat many times; let gems and notables lead.
     const kindPenalty = e.kind === "passive" ? 0.04 : 0;
+    const moreBoost = wantsMore && index.segments[i].some((seg) => /\bmore\b/.test(seg) && need.every((t) => t.re.test(seg))) ? MORE_LINE : 0;
+    const slotBoost = (suggested?.has(e.name) ? SUGGESTED : 0) + moreBoost;
     const does = wantMechanic !== null && index.mechanics[i].some((m) => m.startsWith(wantMechanic) && objects.every((t) => t.re.test(m.slice(wantMechanic.length))));
     const together = togetherScore(index, i, terms);
     // With a condition in the query ("... on kill"), a sentence that holds the condition too still leads.
@@ -524,10 +575,10 @@ export function search(index: SearchIndex, { query: raw, filters: f, queryVector
       // An entry matches by its own text or by the questions a player would ask to find it, whichever is closer.
       const own = cosine(index.vectors!, i, dims, queryVector!);
       const asked = index.hasQ?.[i] ? cosine(index.qvectors!, i, dims, queryVector!) : -Infinity;
-      score = Math.max(own, asked) + kwPart + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
+      score = Math.max(own, asked) + kwPart + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost + slotBoost - kindPenalty;
     } else {
       if (kw === 0 && matched === 0) continue;
-      score = kw + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost - kindPenalty;
+      score = kw + effectBoost + kindBoost + fieldBoost + tagBoost + classBoost + togetherBoost + slotBoost - kindPenalty;
     }
     // Literal matches are never cut: every word of the query that names something is in the entry.
     if (does || (need.length && need.every((t) => t.re.test(index.haystacks[i])))) literal.add(e);

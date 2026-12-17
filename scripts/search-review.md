@@ -8,8 +8,10 @@ poe.ninja's builds data is not open to third parties (only its economy API is; c
 1. `GA_KEY_FILE=... GA_PROPERTY_ID=... node scripts/weak-searches.mjs` → `F:/tmp/claude/weak-searches.json`
    (the 50 weakest: no entry has all the words first, then lowest top score; only terms searched 3+ times). Never commit this file.
    Most listed searches will be fine; about 1 in 5 is a real miss.
-2. For each weak search: run it on the local site, decide what it should find, then fix it the narrowest way:
-   a player word in `PLAYER_WORDS` (search.ts), a rule like users.ts, or better questions for the right entry in `datagen/enrich.json`.
+2. For each weak search: run it on the local site and decide what it should find. First ask whether the query has
+   structure the search did not read (a kind, a named skill, a class, a weapon: see `docs/search-design.md`). If so the fix
+   is a slot in `src/search/intent.ts` with a generated template in the probe, not a special case. Otherwise fix it the
+   narrowest way: a player word in `PLAYER_WORDS` (search.ts), a rule like users.ts, or better questions for the right entry in `datagen/enrich.json`.
    Questions must come from the entry's own game text: no meta claims ("strong", "league starter").
 3. Top up questions for new or changed entries: `node datagen/enrich-cli.ts todo F:/tmp/claude/enrich-todo`, Haiku agents with
    `datagen/enrich-prompt.md`, then `merge` and `embed`.
@@ -20,8 +22,9 @@ poe.ninja's builds data is not open to third parties (only its economy API is; c
 
 ## Before players find it
 
-- `npm run probe` (about 15 s): every mechanic the tagger reads from the data, asked for in every wording in
-  `scripts/search-probe.ts`, with class / ascendancy names and kind words added. Fails when a wording gets worse than
+- `npm run probe` (under a minute): every mechanic the tagger reads from the data, asked for in every wording in
+  `scripts/search-probe.ts`, with class / ascendancy names and kind words added; and every slot the search reads a
+  query into (supports for every skill gem, every class and ascendancy, every kind word). Fails when a wording gets worse than
   `scripts/search-probe.baseline.json`, or a must-pass wording fails more than 10%. The data cron runs it on new data
   before publishing.
 - `src/search/lint.test.ts` (part of `npm test`): word forms that do not find their base word, player verbs the query side

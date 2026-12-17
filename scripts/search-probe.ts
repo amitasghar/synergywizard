@@ -10,12 +10,18 @@
 // a class or ascendancy name tacked on, and limited to one kind; the top 10 must be entries tagged as doing it.
 // The tags are the gold, so a wrong tag is invisible here: mechanics.test.ts and the audit set cover the tagger.
 //
+// The same goes for the slots a query is read into (src/search/intent.ts): every skill gem in the data is asked for its
+// supports, every class and ascendancy is named next to a goal, every kind word is asked for, and the three are combined
+// the way players combine them ("support gems to give more damage for duelist charged slash"). Whatever a slot rules
+// out must not be in the results at all. See SLOT PROBES below.
+//
 // To add a wording: add a template without `must`. It starts as known-failing in the baseline and may only improve.
 // Once it passes, mark it `must` and it may never fail more than MUST_PASS of its probes again.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { pipeline } from "@xenova/transformers";
 import type { Dataset, Entity, EntityKind } from "../src/data/types.ts";
-import { buildIndex, emptyFilters, parseQuery, search } from "../src/search/search.ts";
+import { buildIndex, emptyFilters, rankText, search, type SearchResult } from "../src/search/search.ts";
+import { canSupport } from "../src/search/intent.ts";
 import type { Verb } from "../src/search/mechanics.ts";
 import { MODEL } from "../datagen/embed.ts";
 
@@ -107,10 +113,10 @@ const CONTEXTS: Template[] = [
   { name: "ascendancy-two-words", q: "{q} blood mage", must: true },
 ];
 const KINDS: (Template & { kinds: EntityKind[] })[] = [
-  // Naming a kind lifts that kind, it does not filter: a passive that does it can still sit in the top 5.
-  { name: "support", q: "supports that {v} {o}", kinds: ["support"] },
+  // Naming a kind filters: nothing of another kind may be listed.
+  { name: "support", q: "supports that {v} {o}", kinds: ["support"], must: true },
   { name: "passive", q: "passives that {v} {o}", kinds: ["notable", "keystone", "passive"], must: true },
-  { name: "unique", q: "uniques that {v} {o}", kinds: ["unique"] },
+  { name: "unique", q: "uniques that {v} {o}", kinds: ["unique"], must: true },
 ];
 /** Tag objects that are not one mechanic with a direction: the tagger reads any capitalised word after a verb, a defence
  *  is a stat ("what gives energy shield" is rightly answered by "+Energy Shield" passives), and a bare "charge" is five things. */
@@ -193,9 +199,101 @@ const mustPass = new Set<string>([
   ...KINDS.filter((t) => t.must).map((t) => `kind/${t.name}`),
 ]);
 
+// --- SLOT PROBES: each one is a query and a test every listed entry has to pass.
+interface SlotProbe {
+  template: string;
+  query: string;
+  /** Why the result is wrong, or "" when it is right. */
+  check: (r: SearchResult) => string;
+}
+const SLOT_TOP = 30;
+const slotProbes: SlotProbe[] = [];
+const slotMust = new Set<string>();
+const slot = (template: string, must: boolean, query: string, check: SlotProbe["check"]) => {
+  slotProbes.push({ template, query, check });
+  if (must) slotMust.add(template);
+};
+const firstBad = (r: SearchResult, ok: (e: Entity) => boolean, what: string) => {
+  if (!r.hits.length) return "nothing listed";
+  const bad = r.hits.find((h) => !ok(h.entity));
+  return bad ? `${bad.entity.name} (${bad.entity.kind}) ${what}` : "";
+};
+
+// Scope: supports for a skill. Every skill gem the game gives a support rule for, in the ways players ask.
+const gems = entities.filter((e) => (e.kind === "skill" || e.kind === "spirit") && e.skillTypes?.length && e.supports?.length);
+const SUPPORTS_FOR: Template[] = [
+  { name: "for", q: "supports for {n}", must: true },
+  { name: "best-gems-for", q: "best support gems for {n}", must: true },
+  { name: "go-with", q: "what supports go with {n}", must: true },
+  { name: "name-first", q: "{n} supports", must: true },
+  { name: "for-my", q: "good supports for my {n}", must: true },
+  { name: "goal", q: "supports to give more damage for {n}", must: true },
+  { name: "goal-first", q: "more damage support gems for {n}", must: true },
+  // The player's own wording, class and all.
+  { name: "goal-class", q: "support gems to give more single target damage for {c} {n}", must: true },
+];
+const classNames = [...new Set(entities.flatMap((e) => (e.className ? [e.className] : [])))].sort();
+const ascendancies = [...new Map(entities.flatMap((e) => (e.className && e.ascendancy ? [[e.ascendancy, e.className] as const] : []))).entries()].sort();
+gems.forEach((gem, k) => {
+  const name = gem.name.toLowerCase();
+  const supportsIt = (r: SearchResult) =>
+    r.scope?.type !== "supports" || r.scope.name !== gem.name ? `not read as supports for ${gem.name}` : firstBad(r, (e) => e.kind === "support" && canSupport(e, gem) === true, `cannot support ${gem.name}`);
+  for (const t of SUPPORTS_FOR)
+    slot(`scope/supports-${t.name}`, !!t.must, t.q.replace("{n}", name).replace("{c}", classNames[k % classNames.length].toLowerCase()), supportsIt);
+  // No kind named: the skill is what the results are for. Supports that can't go with it and other classes' nodes are out.
+  const cls = classNames[k % classNames.length];
+  slot("scope/target-class", false, `more damage for ${cls.toLowerCase()} ${name}`, (r) =>
+    r.scope?.type !== "target" || r.scope.name !== gem.name
+      ? `not read as results for ${gem.name}`
+      : firstBad(r, (e) => (e.kind !== "support" || canSupport(e, gem) !== false) && (e.kind !== "ascendancy" || e.className === cls), `is not for a ${cls}'s ${gem.name}`));
+});
+
+// Class: with a class or ascendancy named, no other class's ascendancy nodes.
+const GOALS = ["more damage", "attack speed", "life", "movement speed", "critical hits", "fire damage", "minions"];
+const WHO: Template[] = [
+  { name: "after", q: "{g} {c}", must: true },
+  { name: "for-my", q: "{g} for my {c}", must: true },
+  { name: "first", q: "{c} {g}", must: true },
+  { name: "ascendancy-nodes", q: "{c} ascendancy nodes for {g}", must: true },
+];
+for (const g of GOALS) {
+  for (const c of classNames)
+    for (const t of WHO)
+      slot(`class/${t.name}`, !!t.must, t.q.replace("{g}", g).replace("{c}", c.toLowerCase()), (r) => firstBad(r, (e) => e.kind !== "ascendancy" || e.className === c, `is not a ${c} node`));
+  for (const [a, c] of ascendancies)
+    for (const t of WHO)
+      slot(`class/ascendancy-${t.name}`, !!t.must, t.q.replace("{g}", g).replace("{c}", a.toLowerCase()), (r) => firstBad(r, (e) => e.kind !== "ascendancy" || (e.ascendancy === a && e.className === c), `is not a ${a} node`));
+}
+
+// Kind: every word for a kind, around a goal. Only that kind is listed.
+const KIND_WORDS: [string, EntityKind[]][] = [
+  ["supports", ["support"]], ["support gems", ["support"]], ["skill gems", ["skill", "spirit"]], ["gems", ["skill", "spirit", "support"]],
+  ["passives", ["notable", "keystone", "passive"]], ["passive nodes", ["notable", "keystone", "passive"]], ["notables", ["notable"]],
+  ["keystones", ["keystone"]], ["uniques", ["unique"]], ["unique items", ["unique"]], ["ascendancy nodes", ["ascendancy"]],
+];
+const KIND_ASKS: Template[] = [
+  { name: "that", q: "{k} that give {g}", must: true },
+  { name: "for", q: "best {k} for {g}", must: true },
+  { name: "last", q: "{g} {k}", must: true },
+  { name: "with", q: "{k} with {g}", must: true },
+  // With a class as well: both slots have to hold.
+  { name: "class", q: "{k} for {g} {c}", must: true },
+];
+GOALS.forEach((g, gi) =>
+  KIND_WORDS.forEach(([word, kinds], ki) => {
+    const c = classNames[(gi + ki) % classNames.length];
+    for (const t of KIND_ASKS)
+      slot(`kind/only-${t.name}`, !!t.must, t.q.replace("{k}", word).replace("{g}", g).replace("{c}", c.toLowerCase()), (r) =>
+        firstBad(r, (e) => kinds.includes(e.kind) && (e.kind !== "ascendancy" || t.name !== "class" || e.className === c), `is not one of ${kinds.join("/")}`));
+  }),
+);
+// A kind word that is half of a game term asks for no kind.
+for (const q of ["skills that give frenzy charges", "fire skills", "skill speed", "increased skill effect duration", "item rarity", "passive skill points", "damage against uniques", "level of all skills", "socketed gems"])
+  slot("kind/not-a-kind", true, q, (r) => (r.kinds ? `read as asking for ${r.kinds.join("/")}` : ""));
+
 // --- Query vectors, as the site makes them.
 const started = Date.now();
-const texts = [...new Set(probes.map((p) => parseQuery(p.query).text))];
+const texts = [...new Set([...probes, ...slotProbes].map((p) => rankText(index, p.query)).filter(Boolean))];
 type Extractor = (texts: string[], opts: { pooling: "mean"; normalize: boolean }) => Promise<{ data: Float32Array }>;
 const extract = (await pipeline("feature-extraction", MODEL)) as unknown as Extractor;
 const vectors = new Map<string, Float32Array>();
@@ -207,25 +305,38 @@ for (let i = 0; i < texts.length; i += 64) {
 
 // --- Run.
 const idIndex = new Map(entities.map((e, i) => [e.id, i]));
-const topOf = (query: string) =>
-  search(index, { query, filters: emptyFilters(), queryVector: vectors.get(parseQuery(query).text), limit: TOP }).hits.map((h) => idIndex.get(h.entity.id)!);
 const outcomes: Outcome[] = probes.map((p) => {
-  const top = topOf(p.query);
-  const inKind = (e: Entity) => !p.kinds || p.kinds.includes(e.kind);
+  const result = search(index, { query: p.query, filters: emptyFilters(), queryVector: vectors.get(rankText(index, p.query)), limit: TOP });
+  const top = result.hits.map((h) => idIndex.get(h.entity.id)!);
+  // "skills that give rage" names a kind too: only skills are listed, so only skills that do it can be found.
+  const kinds = p.kinds ?? result.kinds;
+  const inKind = (e: Entity) => !kinds || kinds.includes(e.kind);
   const pool = entities.filter((e, i) => inKind(e) && does(i, p.verb, p.object)).length;
   const good = top.filter((i) => inKind(entities[i]) && does(i, p.verb, p.object)).length;
   const precision = good / Math.min(TOP, pool);
-  const wrongWay = top.slice(0, 5).filter((i) => !does(i, p.verb, p.object) && doesOther(i, p.verb, p.object)).length;
+  // Where fewer than five entries of the kind do it, what follows them is filler, not a wrong answer.
+  const wrongWay = top.slice(0, Math.min(5, pool)).filter((i) => !does(i, p.verb, p.object) && doesOther(i, p.verb, p.object)).length;
   const wrongKind = p.kinds ? top.slice(0, 5).filter((i) => !inKind(entities[i])).length : 0;
   const why =
     precision < 0.6 ? `only ${good} of the top ${TOP} do it` :
     wrongWay >= 2 ? `${wrongWay} of the top 5 do the opposite` :
-    wrongKind >= 2 ? `${wrongKind} of the top 5 are another kind` : "";
+    wrongKind >= 1 ? `${wrongKind} of the top 5 are another kind` : "";
   return { ...p, failed: !!why, why, top: top.slice(0, 5).map((i) => entities[i].name) };
 });
 
+const slotOutcomes = slotProbes.map((p) => {
+  const why = p.check(search(index, { query: p.query, filters: emptyFilters(), queryVector: vectors.get(rankText(index, p.query)), limit: SLOT_TOP }));
+  return { template: p.template, query: p.query, failed: !!why, why, top: [] as string[] };
+});
+for (const name of slotMust) mustPass.add(name);
+
 // --- Report and ratchet.
-const now: Baseline = { dataVersion: dataset.version, mechanics: mechanics.length, probes: outcomes.length, templates: {} };
+const now: Baseline = { dataVersion: dataset.version, mechanics: mechanics.length, probes: outcomes.length + slotOutcomes.length, templates: {} };
+for (const o of slotOutcomes) {
+  const t = (now.templates[o.template] ??= { n: 0, fail: 0 });
+  t.n++;
+  if (o.failed) t.fail++;
+}
 for (const o of outcomes) {
   const t = (now.templates[o.template] ??= { n: 0, fail: 0 });
   t.n++;
@@ -235,7 +346,7 @@ const base: Baseline | null = existsSync(BASELINE) ? (JSON.parse(readFileSync(BA
 const slack = Number(option("--slack") ?? 0);
 const problems: string[] = [];
 const pct = (t: { n: number; fail: number }) => `${String(t.fail).padStart(3)}/${String(t.n).padEnd(3)} ${String(Math.round((100 * t.fail) / Math.max(1, t.n))).padStart(3)}%`;
-console.log(`${mechanics.length} mechanics, ${outcomes.length} probes, ${outcomes.filter((o) => o.failed).length} failing (${((Date.now() - started) / 1000).toFixed(0)} s)\n`);
+console.log(`${mechanics.length} mechanics, ${gems.length} skill gems, ${outcomes.length + slotOutcomes.length} probes, ${[...outcomes, ...slotOutcomes].filter((o) => o.failed).length} failing (${((Date.now() - started) / 1000).toFixed(0)} s)\n`);
 console.log(`${"template".padEnd(30)} ${"now".padEnd(12)} ${"baseline".padEnd(12)}`);
 for (const [name, t] of Object.entries(now.templates)) {
   const was = base?.templates[name];
@@ -257,10 +368,10 @@ if (base && mechanics.length < base.mechanics * MIN_MECHANICS)
 
 const examples = (match: (name: string) => boolean, limit: number) => {
   for (const name of Object.keys(now.templates).filter(match)) {
-    const failing = outcomes.filter((o) => o.template === name && o.failed);
+    const failing = [...outcomes, ...slotOutcomes].filter((o) => o.template === name && o.failed);
     if (!failing.length) continue;
     console.log(`\n${name}`);
-    for (const o of failing.slice(0, limit)) console.log(`  "${o.query}": ${o.why}\n      ${o.top.join(", ")}`);
+    for (const o of failing.slice(0, limit)) console.log(`  "${o.query}": ${o.why}\n      ${o.top.join(", ")}`.trimEnd());
   }
 };
 const show = option("--show");
