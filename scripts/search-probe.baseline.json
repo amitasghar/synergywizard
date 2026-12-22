@@ -1,7 +1,7 @@
 {
-  "dataVersion": "1.0.0.5.2",
-  "mechanics": 49,
-  "probes": 7223,
+  "dataVersion": "1.0.0.5.3",
+  "mechanics": 51,
+  "probes": 7249,
   "templates": {
     "scope/supports-for": {
       "n": 561,
@@ -37,7 +37,7 @@
     },
     "scope/target-class": {
       "n": 561,
-      "fail": 17
+      "fail": 1
     },
     "class/after": {
       "n": 70,
@@ -132,23 +132,23 @@
       "fail": 0
     },
     "context/class": {
-      "n": 49,
+      "n": 51,
       "fail": 0
     },
     "context/class-for": {
-      "n": 49,
+      "n": 51,
       "fail": 0
     },
     "context/class-first": {
-      "n": 49,
+      "n": 51,
       "fail": 0
     },
     "context/ascendancy": {
-      "n": 49,
+      "n": 51,
       "fail": 0
     },
     "context/ascendancy-two-words": {
-      "n": 49,
+      "n": 51,
       "fail": 0
     },
     "kind/support": {
@@ -220,31 +220,31 @@
       "fail": 0
     },
     "kind/unique": {
-      "n": 8,
+      "n": 12,
       "fail": 0
     },
     "remove/canon": {
-      "n": 6,
+      "n": 8,
       "fail": 0
     },
     "remove/rid": {
-      "n": 6,
+      "n": 8,
       "fail": 0
     },
     "remove/cleanse": {
-      "n": 6,
+      "n": 8,
       "fail": 0
     },
     "remove/that": {
-      "n": 6,
+      "n": 8,
       "fail": 0
     },
     "remove/strip": {
-      "n": 6,
+      "n": 8,
       "fail": 0
     },
     "remove/clear": {
-      "n": 6,
+      "n": 8,
       "fail": 0
     },
     "recover/canon": {
