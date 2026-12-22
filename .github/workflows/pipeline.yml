@@ -93,5 +93,5 @@ jobs:
           VITE_ADSENSE_SLOT_BOTTOM: ${{ vars.VITE_ADSENSE_SLOT_BOTTOM }}
         run: |
           sha=$(git rev-parse HEAD)
-          CF_PAGES_COMMIT_SHA=$sha npx vite build
+          CF_PAGES_COMMIT_SHA=$sha node scripts/build-site.mjs
           npx wrangler@4 pages deploy dist --project-name synergywizard --branch master --commit-hash $sha --commit-message "data update" --commit-dirty=true

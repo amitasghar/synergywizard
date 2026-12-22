@@ -2,17 +2,25 @@ name = "synergywizard"
 compatibility_date = "2026-10-25"
 pages_build_output_dir = "./dist"
 
-# "Ask the Wizard" (server/ask.ts) runs on preview deployments only. Production has no database and no key, so there it
-# answers "off". ANTHROPIC_API_KEY is a secret set in the Cloudflare dashboard, for the Preview environment.
+# "Ask the Wizard" (server/ask.ts). ANTHROPIC_API_KEY is a secret set in the Cloudflare dashboard, per environment.
+
+# synergywizard.com: off. It also has no database and no key yet. To launch: docs/ask-launch.md.
+[env.production.vars]
+ASK_ON = "0"            # "0" turns the AI off
+ASK_DAY_USD = "0.50"    # most the whole site can spend in a day
+ASK_MONTH_USD = "5"     # and in a month
+ASK_VISITOR_DAY = "20"  # paid calls per visitor: one new question is two calls, repeats are free
+ASK_VISITOR_MINUTE = "6"
+
 [[env.preview.d1_databases]]
 binding = "ASK_DB"
 database_name = "synergywizard-ask-preview"
 database_id = "69d78cc6-4bb6-45bf-b064-919773518769"
 
 [env.preview.vars]
-ASK_ON = "1"            # "0" turns the AI off
-ASK_DAY_USD = "0.50"    # most the whole site can spend in a day
-ASK_MONTH_USD = "5"     # and in a month
-# While testing: 50 test questions are 100 calls from one address. Back to 20 and 6 before this goes live.
-ASK_VISITOR_DAY = "200"  # paid calls per visitor: one new question is two calls, repeats are free
+ASK_ON = "1"
+ASK_DAY_USD = "0.50"
+ASK_MONTH_USD = "5"
+# While testing: 50 test questions are 100 calls from one address. synergywizard.com has 20 and 6 above.
+ASK_VISITOR_DAY = "200"
 ASK_VISITOR_MINUTE = "60"
