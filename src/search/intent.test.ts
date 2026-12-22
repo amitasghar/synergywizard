@@ -164,6 +164,24 @@ describe.skipIf(!hasRules || !slash)("supports for a skill gem", () => {
     expect(run("detonate supports").scope?.name).toBe("Detonate");
   });
 
+  it("somebody's own skill is the skill, even when its name is an everyday word", () => {
+    if (!byName("Arc", "skill") || !byName("Parry", "skill")) return;
+    expect(run("more damage for druid arc").scope).toEqual({ type: "target", name: "Arc", rule: "" });
+    expect(run("more damage for my parry").scope?.name).toBe("Parry");
+    // Not tied to anyone, or a word in a longer thought: still just a word.
+    for (const q of ["more damage for parry", "more block for my parry build", "druid arc", "life on parry for monk"]) expect(run(q).scope, q).toBeUndefined();
+    // "Grenade" is one skill and also every grenade.
+    if (byName("Grenade", "skill")) expect(run("more damage for mercenary grenade").scope).toBeUndefined();
+  });
+
+  it("a link in a skill's name does not ask for its links", () => {
+    if (!byName("Holyflame Link", "skill")) return;
+    expect(run("more damage for holyflame link").scope?.type).toBe("target");
+    expect(run("what should i link with holyflame link").scope?.type).toBe("supports");
+    // The same query reads the same every time.
+    for (let i = 0; i < 3; i++) expect(run("what should i link with fireball").scope?.type).toBe("supports");
+  });
+
   it("naming a skill without asking what goes with it is a normal search", () => {
     for (const q of ["charged slash", "skills like charged slash", "want to blink between nearby enemies", "linked skills", "how to scale charged slash"]) expect(run(q).scope, q).toBeUndefined();
   });

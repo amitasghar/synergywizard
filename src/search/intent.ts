@@ -93,8 +93,9 @@ export interface Intent {
 
 /** What intent parsing needs from the index; built once in buildIndex. */
 export interface IntentIndex {
-  /** Skill gems by name, longest name first. `common`: the name is also an everyday game word ("Detonate", "Wither"). */
-  skills: { name: string; re: RegExp; entity: Entity; common: boolean }[];
+  /** Skill gems by name, longest name first. `common`: the name is also an everyday game word ("Detonate", "Wither").
+   *  `category`: it is also a gem tag ("Grenade"), so it may stand for every skill of that sort. */
+  skills: { name: string; re: RegExp; entity: Entity; common: boolean; category: boolean }[];
   /** Class and ascendancy names, lower-cased → how the data writes them. */
   classes: Map<string, { className: string; ascendancy?: string }>;
   users: SkillUser[];
@@ -106,12 +107,13 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const COMMON_NAME = 4;
 
 export function buildIntentIndex(entities: Entity[], haystacks: string[], users: SkillUser[]): IntentIndex {
+  const gemTags = new Set(entities.flatMap((e) => e.tags.map((t) => t.toLowerCase())));
   const skills = entities
     .filter((e) => (e.kind === "skill" || e.kind === "spirit") && e.name.length > 2)
     .map((entity) => {
       const name = entity.name.toLowerCase().replace(/’/g, "'");
       const re = new RegExp(`\\b${esc(name)}\\b`);
-      return { name, re, entity, common: false };
+      return { name, re, entity, common: false, category: gemTags.has(name) };
     })
     .sort((a, b) => b.name.length - a.name.length);
   // Counted lazily: only names that turn up in a query are ever checked.
@@ -216,6 +218,8 @@ export function askedKinds(ii: IntentIndex, phrase: string): { kinds: EntityKind
 
 // Words that say "for this skill" and nothing about what is wanted.
 const LINK_BEFORE = /^(?:for|with|on|into|onto|alongside|supporting|support|boost(?:ing)?|buff(?:ing)?|improve|scal(?:e|ing))$/;
+// "for my parry", "for druid arc": whose skill it is.
+const WHOSE = /^(?:my|your|our)$/;
 const OWNER = /^(?:my|a|an|the|your|our|this)$/;
 // With the scope named, these words ask for nothing more: "what supports go with X", "best support gems for X".
 const LINK_WORD = /\b(?:link(?:s|ed|ing)?|setup|sockets?|socketed)\b/g;
@@ -264,8 +268,9 @@ export function parseIntent(ii: IntentIndex, phrase: string): Intent {
   // --- "supports for charged slash", "charged slash supports", "more damage for charged slash".
   if (!scope) {
     // "what should i link with fireball", "spark setup": players' words for the supports in a skill's sockets. They
-    // only mean that next to a skill's name, so they are not kind words on their own.
-    const linkWord = !kinds && LINK_WORD.test(phrase);
+    // only mean that next to a skill's name, so they are not kind words on their own. In the name ("Holyflame Link") they
+    // are just the name.
+    const linkWord = !kinds && [...phrase.matchAll(LINK_WORD)].some((m) => outsideNames(m.index!, m.index! + m[0].length));
     for (const n of named) {
       const e = n.skill.entity;
       if (!e.skillTypes?.length && !e.supports?.length) continue;
@@ -276,6 +281,9 @@ export function parseIntent(ii: IntentIndex, phrase: string): Intent {
       if (k >= 0 && OWNER.test(lead[k].w)) k--;
       const linkedBefore = k >= 0 && LINK_BEFORE.test(lead[k].w);
       const after = phrase.slice(n.end);
+      // "more damage for druid arc", "… for my parry": somebody's own X, and nothing after it. That is the skill, even
+      // when the name is an everyday word too.
+      const owned = linkedBefore && !n.skill.category && !/[a-z0-9]/.test(after) && lead.slice(k + 1).some((l) => WHOSE.test(l.w) || classSpans.some(([x, y]) => l.at >= x && l.end <= y));
       const linkedAfter = /^(?:'s)?\s+(?:supports?|support gems?|links?|setup|gems)\b/.test(after);
       const linked = linkedBefore || linkedAfter;
       // The slots' own words are used up: the name with the word that tied it on, the class, and the kind.
@@ -293,7 +301,7 @@ export function parseIntent(ii: IntentIndex, phrase: string): Intent {
         break;
       }
       // No kind of its own, or another kind ("passives for charged slash"): the skill is what the rest is for.
-      if (!linkedBefore || n.skill.common) continue;
+      if (!linkedBefore || (n.skill.common && !owned)) continue;
       if (nothingElse) continue;
       scope = { type: "target", source: e, rule: "", allows: (x) => (x.kind === "support" ? canSupport(x, e) !== false : !isOwnSkill(x) || x === e), suggested: new Set(e.supports ?? []) };
       rest = without;
