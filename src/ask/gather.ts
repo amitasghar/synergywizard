@@ -1,0 +1,25 @@
+import type { Entity } from "../data/types.ts";
+import { canSupport, parseIntent } from "../search/intent.ts";
+import { parseQuery, rankText, search, type Filters, type SearchIndex } from "../search/search.ts";
+
+const PER_QUESTION = 30;
+const PER_SEARCH = 14;
+const MOST = 105;
+
+/** Runs the question and the AI's planned searches through our own search: the entries the AI may answer from. */
+export async function gather(index: SearchIndex, question: string, searches: string[], filters: Filters, embed: (text: string) => Promise<ArrayLike<number>>): Promise<string[]> {
+  const run = async (query: string, limit: number): Promise<Entity[]> => {
+    const text = rankText(index, query);
+    // Without the meaning model the word search still finds plenty.
+    const queryVector = text ? await embed(text).catch(() => null) : null;
+    return search(index, { query, filters, queryVector, limit }).hits.map((h) => h.entity);
+  };
+  const intent = parseIntent(index.intent, parseQuery(question).text.toLowerCase());
+  const skill = intent.scope && intent.scope.type !== "skills" ? intent.scope.source : null;
+  const found = new Map<string, Entity>();
+  if (skill) found.set(skill.id, skill);
+  for (const e of await run(question, PER_QUESTION)) found.set(e.id, e);
+  for (const s of searches) for (const e of await run(s, PER_SEARCH)) found.set(e.id, e);
+  // The game's own rule, not the AI's guess, decides which supports fit the skill the player named.
+  return [...found.values()].filter((e) => !(skill && e.kind === "support" && canSupport(e, skill) === false)).slice(0, MOST).map((e) => e.id);
+}

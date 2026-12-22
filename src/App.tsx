@@ -11,6 +11,8 @@ import { AdSlot } from "./ui/AdSlot.tsx";
 import { ConsentBar } from "./ui/ConsentBar.tsx";
 import { FilterPanel } from "./ui/FilterPanel.tsx";
 import { ResultCard } from "./ui/ResultCard.tsx";
+import { AskPanel } from "./ask/AskPanel.tsx";
+import { ASK_BUILT, MAX_QUESTION, useAsk } from "./ask/useAsk.ts";
 import { ListPanel } from "./ui/ListPanel.tsx";
 
 import { readSharedList, useSaved } from "./saved/saved.ts";
@@ -106,6 +108,13 @@ export default function App(): React.ReactElement {
   const data = useDataset();
   const { status: modelStatus, embed } = useEmbedder();
   const debounced = useDebouncedValue(query, 300);
+  const wizard = useAsk(data.status === "ready" ? data.index : null, embed);
+  const asking = wizard.state.status === "planning" || wizard.state.status === "searching" || wizard.state.status === "answering";
+  function askWizard(): void {
+    if (asking && "question" in wizard.state && wizard.state.question === query.trim()) return;
+    setView("search");
+    void wizard.ask(query, filters);
+  }
   const searchRef = useRef<HTMLInputElement>(null);
   const [bossDay, setBossDay] = useState<number | null>(readBossDay);
   // The boss's 🔎 shortcuts change the search; closing the boss puts the search from before it opened back.
@@ -446,6 +455,8 @@ export default function App(): React.ReactElement {
                     e.preventDefault();
                     clearSearch();
                   }
+                  // A name or a word or two is a lookup the normal search handles; a question goes to the AI.
+                  if (e.key === "Enter" && ASK_BUILT && !e.nativeEvent.isComposing && query.trim().split(/\s+/).length >= 3) askWizard();
                 }}
                 placeholder="Describe what your build needs…"
                 className="search-input"
@@ -456,6 +467,14 @@ export default function App(): React.ReactElement {
                 </button>
               )}
             </div>
+            {ASK_BUILT && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <button type="button" className="ext-btn" disabled={asking || data.status !== "ready" || query.trim().length < 3 || query.trim().length > MAX_QUESTION} onClick={askWizard}>
+                  🧙 {asking ? "Asking…" : "Ask the Wizard"}
+                </button>
+                <span className="text-[12px] text-[#333] font-ui">Press Enter for an AI answer. Your question is sent to Anthropic's Claude, so leave out anything personal.</span>
+              </div>
+            )}
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span className="font-bold text-xs">{is10 ? "Try (1.0):" : "Try:"}</span>
               {(is10 ? EXAMPLES_1_0 : EXAMPLES).map((ex, i) => (
@@ -477,6 +496,15 @@ export default function App(): React.ReactElement {
               <b>Hide what you don't want:</b> put a minus in front of a word, e.g. <code>protect me -minion</code> or{" "}
               <code>-"energy shield"</code>.
             </p>
+
+            {wizard.state.status !== "idle" && wizard.state.question === query.trim() && view === "search" && (
+              <AskPanel
+                state={wizard.state}
+                byId={byId}
+                onClose={wizard.reset}
+                card={(e, why) => <ResultCard key={e.id} entity={e} why={why} since={dataset?.baseline} saved={saved.has(e.id)} onToggleSave={() => saved.toggle(e.id)} boss={bossProps(e)} />}
+              />
+            )}
 
             <div className="mt-3 flex gap-1" role="tablist" aria-label="Results or saved list">
               {(

@@ -32,3 +32,8 @@ media/video/*.mp4
 .env.production
 .env
 marketing/tutorial/.work/
+
+# Built from public/data by scripts/ask-lines.ts
+server/lines.gen.json
+.wrangler/
+.dev.vars*

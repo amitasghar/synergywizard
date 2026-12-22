@@ -84,9 +84,9 @@ const REVIEWED = new Set([
   // Not verbs: adjectives, nouns, pronouns, conditions.
   ..."extra they active enough full different next powerful damageable current though total behind random allied unscalable always youve enemy enemys target targets weapons socketed supported added bouncing damaging".split(" "),
   // Verbs, but the capitalised word after them is not what they act on, or is no mechanic a player asks to "do":
-  // "using Glory gained by", "on reaching maximum Valour", "fire up to 20 Projectiles", "skills you've used Recently",
+  // "enter Stealth", "using Glory gained by", "on reaching maximum Valour", "fire up to 20 Projectiles", "skills you've used Recently",
   // "dealt a Critical Hit", "take Physical damage", "lowering their Lightning Resistance", "increases your Block Chance".
-  ..."using reaching fire fires used dealt take takes taking lowering increases making require requires affect affects".split(" "),
+  ..."enter using reaching fire fires used dealt take takes taking lowering increases making require requires affect affects".split(" "),
   // Their own search words, found as typed: "trigger Volcanic Steps" names a skill, "Hits destroy Ice Crystals" and
   // "build Glory by" (the imperative: how a skill's own resource fills) are not one of the six verbs.
   ..."trigger triggers triggering destroy destroys build ignore ignores".split(" "),

@@ -134,3 +134,9 @@ body, .window, button, input, textarea, select, option, label, legend, table, .t
 @media (prefers-reduced-motion: reduce) {
   .hotpants, .hotpants * { animation: none !important; }
 }
+
+/* Ask the Wizard (src/ask/AskPanel.tsx) */
+.ask-panel { margin-top: 8px; background: #fff7b0; border: 2px solid #b8860b; }
+.ask-busy { animation: ask-pulse 1.2s ease-in-out infinite; }
+@keyframes ask-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .ask-busy { animation: none; } }

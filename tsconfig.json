@@ -19,6 +19,7 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     "datagen/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "server/**/*.ts"
   ]
 }

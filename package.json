@@ -22,9 +22,13 @@
     "short:record": "node marketing/short/record.mjs",
     "short:build": "node marketing/short/build.mjs",
     "howto:record": "node marketing/tutorial/record.mjs --format",
-    "howto:build": "node marketing/tutorial/build.mjs --format"
+    "howto:build": "node marketing/tutorial/build.mjs --format",
+    "ask:lines": "node scripts/ask-lines.ts",
+    "deploy:ask-preview": "node scripts/deploy-ask-preview.mjs",
+    "ask:eval": "node scripts/ask-eval.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@xenova/transformers": "^2.17.2",
     "98.css": "^0.1.21",
     "react": "^18.3.1",
