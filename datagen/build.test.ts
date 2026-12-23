@@ -29,4 +29,17 @@ describe("gemEntities", () => {
     expect(byName.get("Charged Shots I")?.supportRule).toEqual({ allow: ["Attack", "Bow", "AND"], exclude: ["Channel"] });
     expect(byName.get("Efficiency I")?.supportRule).toEqual({ allow: [] });
   });
+  it("takes a skill's weapons from the game's own list, not its description", () => {
+    const skill = (description: string, weapon_restrictions?: string[], types = ["Attack"]) => ({ active_skill: { description, types, weapon_restrictions } });
+    const skills = {
+      arrow: skill("Fire a charged arrow.", ["Bow"]),
+      bell: skill("Grow the Bell on your staff.", ["Warstaff"]),
+      slam: skill("Slam the ground.", ["One Hand Mace", "Two Hand Mace"]),
+      any: skill("Hold your sword high.", ["One Hand Sword", "Two Hand Axe", "Claw", "Dagger", "Spear", "Flail"]),
+      none: skill("Throw your spear."),
+    };
+    const gems = Object.fromEntries(Object.keys(skills).map((k) => [k, gem(k, "active", k)]));
+    const weapons = Object.fromEntries(gemEntities({ gems, skills } as unknown as RawData).map((e) => [e.name, e.weapons]));
+    expect(weapons).toEqual({ arrow: ["bow"], bell: ["quarterstaff"], slam: ["mace"], any: [], none: ["spear"] });
+  });
 });

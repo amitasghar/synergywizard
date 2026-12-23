@@ -19,7 +19,7 @@ interface RawStatSet {
 }
 
 export interface RawSkill {
-  active_skill?: { description?: string; display_name?: string; types?: string[] };
+  active_skill?: { description?: string; display_name?: string; types?: string[]; weapon_restrictions?: string[] };
   /** Supports: which skill types it can go on, as the game stores it (postfix: "Attack Bow AND"). */
   support_gem?: { allowed_types?: string[]; excluded_types?: string[] };
   stat_sets?: RawStatSet[];
@@ -89,6 +89,24 @@ export function slugify(s: string): string {
     .replace(/^-|-$/g, "");
 }
 
+/** The game's own item classes in our words. Trap tools are left out: the site has no such weapon. */
+const ITEM_CLASS: [string, RegExp][] = [
+  ["bow", /^Bow$/], ["crossbow", /^Crossbow$/], ["quarterstaff", /^Warstaff$/], ["spear", /^Spear$/], ["mace", /Mace$/], ["sword", /Sword$/], ["axe", /Axe$/],
+  ["dagger", /^Dagger$/], ["claw", /^Claw$/], ["flail", /^Flail$/], ["wand", /^Wand$/], ["staff", /^Staff$/], ["sceptre", /^Sceptre$/], ["talisman", /^Talisman$/],
+  ["shield", /Shield$|^Buckler$|^Targe$/], ["unarmed", /^Unarmed$/],
+];
+/** More kinds than this means "any martial weapon", which is no requirement worth showing or filtering by. */
+const ANY_WEAPON = 5;
+
+/** The weapons the game lets a gem's main skill be used with, or null when it has no such rule. */
+function restrictedWeapons(main: RawSkill | undefined): string[] | null {
+  const classes = main?.active_skill?.weapon_restrictions ?? [];
+  if (!classes.length) return null;
+  const weapons = ITEM_CLASS.filter(([, re]) => classes.some((c) => re.test(c))).map(([w]) => w);
+  if (main?.active_skill?.types?.includes("RequiresShield") && !weapons.includes("shield")) weapons.push("shield");
+  return weapons.length > ANY_WEAPON ? [] : weapons;
+}
+
 function weaponsFor(text: string, types: string[]): string[] {
   // "Can only use Non-Talisman Melee Martial Weapons" rules talismans out, not in.
   const lower = text.toLowerCase().replace(/\bnon-\w+/g, "");
@@ -146,7 +164,7 @@ export function gemEntities(data: RawData): Entity[] {
       stats,
       tags,
       damage: DAMAGE.filter((d) => tags.includes(d)),
-      weapons: weaponsFor(all, types),
+      weapons: (kind !== "support" && restrictedWeapons(skills[0])) || weaponsFor(all, types),
       effects: effectsForText(all),
       attribute: attributeOf(gem.requirement_weights),
       supports: unique((gem.recommended_supports ?? []).map((id) => nameById.get(id)).filter((n): n is string => !!n && !HIDDEN_NAME.test(n))),
