@@ -18,7 +18,7 @@ const embed = async (t: string) => (await model([t] as never, { pooling: "mean",
 
 const post = async (path: string, body: unknown) => {
   const t = performance.now();
-  const res = await fetch(`${url.replace(/\/$/, "")}/api/ask/${path}`, { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(40_000) });
+  const res = await fetch(`${url.replace(/\/$/, "")}/api/ask/${path}`, { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(55_000) });
   return { status: res.status, body: await res.text().then((t) => { try { return JSON.parse(t); } catch { return { error: `${res.status} ${/error code:? *\d+|Error \d+/i.exec(t)?.[0] ?? ""} ${t.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 160)}` }; } }), s: (performance.now() - t) / 1000 };
 };
 const questions = (JSON.parse(readFileSync("scripts/ask-questions.json", "utf8")) as string[]).slice(0, Number(count) || undefined);

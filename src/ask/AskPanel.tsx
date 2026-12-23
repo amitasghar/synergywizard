@@ -25,7 +25,7 @@ export function AskPanel({ state, byId, card, onClose }: Props): React.ReactElem
       <div className="flex items-start gap-2 px-3 sm:px-4 py-2.5">
         <span aria-hidden="true" className="text-[22px] leading-none">🧙</span>
         <p className="m-0 flex-1 min-w-0 font-prose text-[15px] leading-[1.55]">
-          {state.status === "done" ? state.answer.summary : state.status === "failed" ? state.message : <span className="ask-busy">{STEP[state.status]}</span>}
+          {state.status === "done" ? state.answer.summary || "These fit your question best:" : state.status === "failed" ? state.message : <span className="ask-busy">{STEP[state.status]}</span>}
         </p>
         <button type="button" className="link-btn !min-w-0" onClick={onClose} aria-label="Close the answer">✕</button>
       </div>

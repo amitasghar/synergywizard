@@ -1,10 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { namedIn, type Names } from "../src/ask/names.ts";
-import { cleanUp, countVisit, readLimits, reserve, settle, type Db } from "./limits.ts";
-import { ANSWER_EFFORT, ANSWER_PROMPT, ANSWER_SCHEMA, MAX_PICKS, MAX_SEARCHES, PLAN_SCHEMA, planPrompt, PROMPT_VERSION } from "./prompts.ts";
+import { cleanUp, countVisit, readLimits, reserve, settle, type Db, type Limits } from "./limits.ts";
+import { CHOOSE_PROMPT, CHOOSE_SCHEMA, CHOOSE_VERSION, MAX_PICKS, MAX_SEARCHES, PLAN_SCHEMA, PLAN_VERSION, planPrompt, WRITE_PROMPT, WRITE_SCHEMA, WRITE_VERSION } from "./prompts.ts";
 
-// "Ask the Wizard": the AI plans searches (plan), the visitor's browser runs them, the AI answers from what they
-// found (answer). The page only sends entry ids; the text the AI reads comes from this build's own game data.
+// "Ask the Wizard": the AI plans searches (plan), the visitor's browser runs them, and the AI answers from what they
+// found (answer). Answering is two calls: one chooses the picks, the next explains them with only their game text in
+// front of it, which keeps the words true. The page only sends entry ids; the text the AI reads comes from this
+// build's own game data.
 
 const MODEL = "claude-haiku-5-5";
 // Nano-dollars per token, prompts up to 100K tokens (MAX_CHARS keeps them far below that).
@@ -91,9 +93,10 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
   if (kind === "answer" && !ids.length) return fail(400, "ids");
   const db = env.ASK_DB!;
   const named = namedIn(question, data.names);
-  const key = await sha([kind, PROMPT_VERSION, MODEL, question, data.version, ...ids].join("\n"));
-  const saved = await db.prepare("SELECT json FROM answers WHERE key = ?1 AND expires > ?2").bind(key, now).first<{ json: string }>();
-  if (saved) return json({ ...JSON.parse(saved.json), saved: true });
+  const key = await sha([kind, kind === "plan" ? PLAN_VERSION : CHOOSE_VERSION, MODEL, question, data.version, ...ids].join("\n"));
+  const final = kind === "plan" ? key : await sha(["write", WRITE_VERSION, key].join("\n"));
+  const saved = await load<Plan | Answer>(db, final, now);
+  if (saved) return json({ ...saved, saved: true });
 
   const limits = readLimits(env);
   const ip = network(request.headers.get("cf-connecting-ip") ?? "local");
@@ -101,39 +104,86 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
   const visitor = (await sha(`${env.ANTHROPIC_API_KEY}|${new Date(now).toISOString().slice(0, 10)}|${ip}`)).slice(0, 24);
   const visit = await countVisit(db, visitor, limits, now);
   if (visit !== "ok") return fail(429, visit === "minute" ? "slow_down" : "visitor_day");
+  if (Math.random() < 0.02) await cleanUp(db, now);
 
-  const system = kind === "plan" ? planPrompt(data.classes) : ANSWER_PROMPT;
   const asked = `Player's question: ${question}`;
-  const user = kind === "plan"
-    ? asked + (named.length ? `\n\nEntries with a name from the question (the player may mean them, or only the ordinary word):\n${named.map((id) => data.lines[id]).join("\n")}` : "")
-    : `${asked}${named.length ? `\nNames in it that are entries: ${[...new Set(named.map((id) => data.lines[id].split(" (")[0]))].join(", ")}` : ""}\n\nEntries:\n${ids.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`;
-  const maxTokens = kind === "plan" ? 1500 : 4000;
+  const run = <T>(c: Call<T>) => callAi(env, db, limits, now, c);
+  if (kind === "plan") {
+    const names = named.length ? `\n\nEntries with a name from the question (the player may mean them, or only the ordinary word):\n${named.map((id) => data.lines[id]).join("\n")}` : "";
+    const plan = await run({ kind, system: planPrompt(data.classes), user: asked + names, maxTokens: 1500, schema: PLAN_SCHEMA, timeout: 25_000, read: readPlan });
+    if ("failed" in plan) return plan.failed;
+    await save(db, final, plan.result, now);
+    return json(plan.result);
+  }
+
+  let picks = await load<string[]>(db, key, now);
+  if (!picks) {
+    const names = named.length ? `\nNames in it that are entries: ${[...new Set(named.map((id) => data.lines[id].split(" (")[0]))].join(", ")}` : "";
+    const user = `${asked}${names}\n\nEntries:\n${ids.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`;
+    const chosen = await run({ kind: "choose", system: CHOOSE_PROMPT, user, maxTokens: 3000, schema: CHOOSE_SCHEMA, timeout: 25_000, read: (text) => readPicks(text, ids, data) });
+    if ("failed" in chosen) return chosen.failed;
+    picks = chosen.result;
+    await save(db, key, picks, now);
+  }
+  const others = named.filter((id) => !picks.includes(id)).map((id) => data.lines[id]);
+  const written = await run({
+    kind: "write",
+    system: WRITE_PROMPT,
+    user: `${asked}${others.length ? `\n\nGame text of what the player names:\n${others.join("\n")}` : ""}\n\nPicks:\n${picks.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`,
+    maxTokens: 3000,
+    schema: WRITE_SCHEMA,
+    timeout: 20_000,
+    read: (text) => readAnswer(text, picks),
+  });
+  // Without the words the player still gets the picks and their game text.
+  if ("failed" in written) return json({ summary: "", picks: picks.map((id) => ({ id, why: "" })) });
+  if (written.result.picks.length) await save(db, final, written.result, now);
+  return json(written.result);
+}
+
+async function load<T>(db: Db, key: string, now: number): Promise<T | null> {
+  const row = await db.prepare("SELECT json FROM answers WHERE key = ?1 AND expires > ?2").bind(key, now).first<{ json: string }>();
+  return row && (JSON.parse(row.json) as T);
+}
+const save = (db: Db, key: string, value: unknown, now: number) => db.prepare("INSERT OR REPLACE INTO answers (key, json, expires) VALUES (?1, ?2, ?3)").bind(key, JSON.stringify(value), now + KEEP_MS).run();
+
+interface Call<T> {
+  kind: "plan" | "choose" | "write";
+  system: string;
+  user: string;
+  maxTokens: number;
+  schema: Record<string, unknown>;
+  timeout: number;
+  read: (text: string) => T | null;
+}
+
+/** One paid call: sets the money aside first, then counts what it really cost. */
+async function callAi<T>(env: Env, db: Db, limits: Limits, now: number, c: Call<T>): Promise<{ result: T } | { failed: Response }> {
   // Two characters a token is well above what English takes, so the real cost always fits in what is set aside.
-  const reserved = Math.ceil((system.length + user.length) / 2 + 500) * IN + maxTokens * OUT;
+  const reserved = Math.ceil((c.system.length + c.user.length) / 2 + 500) * IN + c.maxTokens * OUT;
   const held = await reserve(db, reserved, limits, now);
-  if (!held) return fail(429, "budget");
+  if (!held) return { failed: fail(429, "budget") };
 
   const started = Date.now();
   let cost = reserved;
   let usage: Anthropic.Usage | null = null;
   let outcome = "error";
-  let result: Plan | Answer | null = null;
+  let result: T | null = null;
   try {
     // No automatic retries: each one could be billed on top of the amount set aside.
-    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 25_000, ...(env.ASK_BASE_URL ? { baseURL: env.ASK_BASE_URL } : {}) });
+    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: c.timeout, ...(env.ASK_BASE_URL ? { baseURL: env.ASK_BASE_URL } : {}) });
     const reply = await client.messages.create({
       model: MODEL,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: "user", content: user }],
-      output_config: { effort: kind === "plan" ? "low" : ANSWER_EFFORT, format: { type: "json_schema", schema: kind === "plan" ? PLAN_SCHEMA : ANSWER_SCHEMA } },
+      max_tokens: c.maxTokens,
+      system: c.system,
+      messages: [{ role: "user", content: c.user }],
+      output_config: { effort: "low", format: { type: "json_schema", schema: c.schema } },
     });
     usage = reply.usage;
     cost = usage.input_tokens * IN + usage.output_tokens * OUT;
     outcome = reply.stop_reason ?? "none";
     if (reply.stop_reason === "end_turn") {
-      const text = reply.content.map((b) => (b.type === "text" ? b.text : "")).join("");
-      result = kind === "plan" ? readPlan(text) : readAnswer(text, ids, data);
+      result = c.read(reply.content.map((b) => (b.type === "text" ? b.text : "")).join(""));
       if (!result) outcome = "bad_json";
     }
   } catch (err) {
@@ -142,18 +192,14 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
       cost = 0;
       outcome = `http_${err.status}`;
     }
-    console.error("ask", kind, outcome, err instanceof Error ? err.name : "");
+    console.error("ask", c.kind, outcome, err instanceof Error ? err.name : "");
   }
   await settle(db, held, reserved, cost);
   await db
     .prepare("INSERT INTO calls (at, kind, tokens_in, tokens_out, nanos, ms, outcome) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
-    .bind(now, kind, usage?.input_tokens ?? 0, usage?.output_tokens ?? 0, cost, Date.now() - started, outcome)
+    .bind(now, c.kind, usage?.input_tokens ?? 0, usage?.output_tokens ?? 0, cost, Date.now() - started, outcome)
     .run();
-  if (!result) return fail(outcome === "refusal" ? 422 : 502, outcome === "refusal" ? "refused" : "down");
-  // Advice without a single pick is worth another try next time.
-  if (!("picks" in result) || result.picks.length) await db.prepare("INSERT OR REPLACE INTO answers (key, json, expires) VALUES (?1, ?2, ?3)").bind(key, JSON.stringify(result), now + KEEP_MS).run();
-  if (Math.random() < 0.02) await cleanUp(db, now);
-  return json(result);
+  return result ? { result } : { failed: fail(outcome === "refusal" ? 422 : 502, outcome === "refusal" ? "refused" : "down") };
 }
 
 /** Known entries only, in one fixed order, cut to what fits. */
@@ -183,20 +229,30 @@ export function readPlan(text: string): Plan | null {
 
 const nameOf = (line: unknown) => String(line ?? "").split(" (")[0].trim().toLowerCase();
 
-export function readAnswer(text: string, ids: string[], data: GameData): Answer | null {
-  const v = parse(text) as { summary?: unknown; picks?: unknown } | null;
-  if (!v || typeof v.summary !== "string" || !v.summary.trim() || !Array.isArray(v.picks)) return null;
-  const seen = new Set<string>();
-  const picks: Answer["picks"] = [];
-  for (const p of v.picks as { n?: unknown; name?: unknown; why?: unknown }[]) {
+/** At least one pick, or null: advice without a pick is worth another try. */
+export function readPicks(text: string, ids: string[], data: GameData): string[] | null {
+  const v = parse(text) as { picks?: unknown } | null;
+  if (!v || !Array.isArray(v.picks)) return null;
+  const picks = new Set<string>();
+  for (const p of v.picks as { n?: unknown; name?: unknown }[]) {
     // Number and name must agree. When the number is off by a line, the name decides.
     const at = typeof p?.n === "number" ? ids[p.n - 1] : undefined;
     const id = at && nameOf(data.lines[at]) === nameOf(p.name) ? at : ids.find((x) => nameOf(data.lines[x]) === nameOf(p?.name));
-    if (!id || seen.has(id) || typeof p.why !== "string") continue;
-    seen.add(id);
-    picks.push({ id, why: clip(uncite(p.why), 300) });
+    if (id) picks.add(id);
   }
-  return { summary: clip(uncite(v.summary), 700), picks: picks.slice(0, MAX_PICKS) };
+  return picks.size ? [...picks].slice(0, MAX_PICKS) : null;
+}
+
+/** The words for the chosen picks. One the AI said nothing about is shown without words. */
+export function readAnswer(text: string, ids: string[]): Answer | null {
+  const v = parse(text) as { summary?: unknown; picks?: unknown } | null;
+  if (!v || typeof v.summary !== "string" || !v.summary.trim() || !Array.isArray(v.picks)) return null;
+  const notes = new Map((v.picks as { n?: unknown; keep?: unknown; why?: unknown }[]).map((p) => [p?.n, p]));
+  const picks = ids.flatMap((id, i) => {
+    const note = notes.get(i + 1);
+    return note?.keep === false ? [] : [{ id, why: typeof note?.why === "string" ? clip(uncite(note.why), 300) : "" }];
+  });
+  return { summary: clip(uncite(v.summary), 700), picks };
 }
 
 function parse(text: string): unknown {

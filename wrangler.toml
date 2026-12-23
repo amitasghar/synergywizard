@@ -9,7 +9,7 @@ pages_build_output_dir = "./dist"
 ASK_ON = "0"            # "0" turns the AI off
 ASK_DAY_USD = "0.50"    # most the whole site can spend in a day
 ASK_MONTH_USD = "5"     # and in a month
-ASK_VISITOR_DAY = "20"  # paid calls per visitor: one new question is two calls, repeats are free
+ASK_VISITOR_DAY = "20"  # per visitor: one new question counts as two (plan and answer), repeats are free
 ASK_VISITOR_MINUTE = "6"
 
 [[env.preview.d1_databases]]

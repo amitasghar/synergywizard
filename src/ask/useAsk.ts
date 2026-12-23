@@ -30,7 +30,7 @@ const DOWN = "The Wizard couldn't answer that one. The normal search below still
 class AskError extends Error {}
 
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(35_000) });
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(50_000) });
   const data = (await res.json().catch(() => ({ error: "down" }))) as T & { error?: string };
   if (!res.ok || data.error) throw new AskError(data.error ?? "down");
   return data;
