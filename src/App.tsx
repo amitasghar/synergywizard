@@ -472,7 +472,15 @@ export default function App(): React.ReactElement {
                 <button type="button" className="ext-btn" disabled={asking || data.status !== "ready" || query.trim().length < 3 || query.trim().length > MAX_QUESTION} onClick={askWizard}>
                   🧙 {asking ? "Asking…" : "Ask the Wizard"}
                 </button>
-                <span className="text-[12px] text-[#333] font-ui">Press Enter for an AI answer. Your question is sent to Anthropic's Claude, so leave out anything personal.</span>
+                <span className="text-[12px] text-[#333] font-ui">Press Enter and an AI picks the best cards. Your question is sent to Anthropic's Claude, so leave out anything personal.</span>
+                <details className="basis-full text-[12px] text-[#333] font-ui">
+                  <summary className="cursor-pointer w-fit underline">What happens to my question?</summary>
+                  <p className="m-0 mt-1 max-w-prose leading-[1.5]">
+                    When you press Ask the Wizard, or press Enter on a search of three words or more, your question goes to Anthropic, the company behind the Claude AI, which picks the results. Your name, email and
+                    internet address are not sent with it. The picks are saved for up to 30 days, without your question or who asked. To limit how many questions one visitor can ask, they are counted under a scrambled
+                    version of your internet address that changes every day. If analytics is on, Google Analytics also counts the question, the same as a normal search. Normal searches are not sent to the AI.
+                  </p>
+                </details>
               </div>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -502,7 +510,7 @@ export default function App(): React.ReactElement {
                 state={wizard.state}
                 byId={byId}
                 onClose={wizard.reset}
-                card={(e, why) => <ResultCard key={e.id} entity={e} why={why} since={dataset?.baseline} saved={saved.has(e.id)} onToggleSave={() => saved.toggle(e.id)} boss={bossProps(e)} />}
+                card={(e) => <ResultCard key={e.id} entity={e} since={dataset?.baseline} saved={saved.has(e.id)} onToggleSave={() => saved.toggle(e.id)} boss={bossProps(e)} />}
               />
             )}
 

@@ -3,8 +3,8 @@
 //   node scripts/build-site.mjs --ask    with "Ask the Wizard" whatever ASK_LIVE says (the preview)
 import { execSync } from "node:child_process";
 
-/** "Ask the Wizard" on synergywizard.com. Before setting this to true, work through docs/ask-launch.md. */
-const ASK_LIVE = false;
+/** "Ask the Wizard" on synergywizard.com. How to turn it off: docs/ask-launch.md. */
+const ASK_LIVE = true;
 
 const ask = ASK_LIVE || process.argv.includes("--ask");
 const sh = (cmd, env = {}) => execSync(cmd, { stdio: "inherit", env: { ...process.env, ...env } });

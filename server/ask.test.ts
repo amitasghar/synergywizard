@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { handle, network, normalise, pickIds, readAnswer, readPicks, readPlan, type Env, type GameData } from "./ask.ts";
+import { handle, network, normalise, pickIds, readAnswer, readPlan, type Env, type GameData } from "./ask.ts";
 import { readLimits, reserve, settle, type Db, type Statement } from "./limits.ts";
 
 // This Vite's resolver doesn't know node:sqlite yet, so it is fetched from Node directly.
@@ -32,9 +32,7 @@ const message = (out: unknown, stop = "end_turn") => ({
   status: 200,
   body: { id: "m", type: "message", role: "assistant", model: "x", stop_reason: stop, stop_sequence: null, content: [{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text: JSON.stringify(out) }], usage: { input_tokens: 1000, output_tokens: 200 } },
 });
-const writing = () => sent.includes("You explain build advice");
-/** Answers the first call with the picks and the second with the words. */
-const chooseThenWrite = (names: [number, string][], words: unknown) => () => message(writing() ? words : { picks: names.map(([n, name]) => ({ n, name })) });
+const picks = (...names: [number, string][]) => message({ picks: names.map(([n, name]) => ({ n, name })) });
 const PLAN = { on_topic: true, searches: ["one", "two"] };
 const COST = 1000 * 100 + 200 * 500;
 
@@ -152,38 +150,30 @@ describe("requests", () => {
     expect(sent).not.toContain("Entries with a name");
   });
   it("answers with real entries only", async () => {
-    reply = chooseThenWrite([[2, "Beta"], [2, "Beta"], [1, "gamma (notable)"], [9, "Delta"]], { summary: "Take Beta.", picks: [{ n: 1, keep: true, why: "fits" }, { n: 2, keep: true, why: "wrong number" }, { n: 3, keep: true, why: "made up" }] });
-    const res = await post("answer", { question: "best bleed", ids: ["c", "b", "a", "zzz"] });
-    expect(await res.json()).toEqual({ summary: "Take Beta.", picks: [{ id: "b", why: "fits" }, { id: "c", why: "wrong number" }] });
+    reply = () => picks([2, "Beta"], [2, "Beta"], [1, "gamma (notable)"], [9, "Delta"]);
+    const ask = () => post("answer", { question: "best bleed", ids: ["c", "b", "a", "zzz"] }).then((r) => r.json());
+    expect(await ask()).toEqual({ picks: ["b", "c"] });
+    expect(await ask()).toEqual({ picks: ["b", "c"], saved: true });
+    expect(calls).toBe(1);
   });
-  it("still gives the picks when the words fail, and pays only for the words next time", async () => {
-    const names: [number, string][] = [[1, "Alpha"], [2, "Beta"], [3, "Gamma"]];
-    const ask = () => post("answer", { question: "best bleed", ids: ["a", "b", "c"] }).then((r) => r.json());
-    reply = () => (writing() ? { status: 529, body: {} } : chooseThenWrite(names, null)());
-    expect(await ask()).toEqual({ summary: "", picks: [{ id: "a", why: "" }, { id: "b", why: "" }, { id: "c", why: "" }] });
-    expect(calls).toBe(2);
-    reply = chooseThenWrite(names, { summary: "Take Alpha.", picks: [{ n: 1, keep: true, why: "on kill only" }, { n: 2, keep: false, why: "" }] });
-    const good = { summary: "Take Alpha.", picks: [{ id: "a", why: "on kill only" }, { id: "c", why: "" }] };
-    expect(await ask()).toEqual(good);
-    expect(calls).toBe(3);
-    expect(await ask()).toEqual({ ...good, saved: true });
-    expect(calls).toBe(3);
+  it("doesn't save an answer without a real pick", async () => {
+    reply = () => picks([9, "Delta"]);
+    expect((await post("answer", { question: "best bleed", ids: ["a"] })).status).toBe(502);
+    expect(db.all("SELECT * FROM answers")).toHaveLength(0);
   });
   it("doesn't let odd entries change the answer others get", async () => {
-    reply = chooseThenWrite([[1, "Gamma"]], { summary: "Poor.", picks: [] });
+    reply = () => picks([1, "Gamma"]);
     await post("answer", { question: "best bleed", ids: ["c"] });
-    reply = chooseThenWrite([[1, "Alpha"]], { summary: "Good.", picks: [{ n: 1, keep: true, why: "fits" }] });
-    expect(await (await post("answer", { question: "best bleed", ids: ["b", "a"] })).json()).toMatchObject({ summary: "Good." });
-    expect(await (await post("answer", { question: "best bleed", ids: ["a", "b"] })).json()).toMatchObject({ summary: "Good.", saved: true });
+    reply = () => picks([1, "Alpha"]);
+    expect(await (await post("answer", { question: "best bleed", ids: ["b", "a"] })).json()).toEqual({ picks: ["a"] });
+    expect(await (await post("answer", { question: "best bleed", ids: ["a", "b"] })).json()).toEqual({ picks: ["a"], saved: true });
   });
   it("reads replies defensively", () => {
     expect(readPlan("not json")).toBeNull();
     expect(readPlan('{"on_topic":false,"searches":["x"]}')).toEqual({ on_topic: false, searches: [] });
     expect(readPlan(JSON.stringify({ on_topic: true, searches: Array(20).fill("x") }))!.searches).toHaveLength(6);
-    expect(readPicks('{"picks":[null,{"n":1,"name":"Delta"}]}', ["a"], data)).toBeNull();
-    expect(readAnswer('{"summary":" ","picks":[]}', [])).toBeNull();
-    expect(readAnswer('{"summary":"x","picks":[null]}', ["a"])).toEqual({ summary: "x", picks: [{ id: "a", why: "" }] });
-    expect(readAnswer(JSON.stringify({ summary: "Take Alpha (12) and Beta [3], for (20-30)% more.", picks: [] }), [])!.summary).toBe("Take Alpha and Beta, for (20-30)% more.");
+    expect(readAnswer('{"picks":[null,{"n":1,"name":"Delta"}]}', ["a"], data)).toBeNull();
+    expect(readAnswer('{"picks":"x"}', ["a"], data)).toBeNull();
     expect(normalise("What’s\u0000 best?!")).toBe("what’s best");
     expect(pickIds(["b", "a", "b"], data)).toEqual(["a", "b"]);
   });

@@ -1,12 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { namedIn, type Names } from "../src/ask/names.ts";
 import { cleanUp, countVisit, readLimits, reserve, settle, type Db, type Limits } from "./limits.ts";
-import { CHOOSE_PROMPT, CHOOSE_SCHEMA, CHOOSE_VERSION, MAX_PICKS, MAX_SEARCHES, PLAN_SCHEMA, PLAN_VERSION, planPrompt, WRITE_PROMPT, WRITE_SCHEMA, WRITE_VERSION } from "./prompts.ts";
+import { CHOOSE_PROMPT, CHOOSE_SCHEMA, CHOOSE_VERSION, MAX_PICKS, MAX_SEARCHES, PLAN_SCHEMA, PLAN_VERSION, planPrompt } from "./prompts.ts";
 
-// "Ask the Wizard": the AI plans searches (plan), the visitor's browser runs them, and the AI answers from what they
-// found (answer). Answering is two calls: one chooses the picks, the next explains them with only their game text in
-// front of it, which keeps the words true. The page only sends entry ids; the text the AI reads comes from this
-// build's own game data.
+// "Ask the Wizard": the AI plans searches (plan), the visitor's browser runs them, and the AI picks the best of what
+// they found (answer). It only picks: in tests about 1 in 5 of its explanations had a mistake, so players read the
+// game's own text instead. The page only sends entry ids; the text the AI reads comes from this build's own game data.
 
 const MODEL = "claude-haiku-5-5";
 // Nano-dollars per token, prompts up to 100K tokens (MAX_CHARS keeps them far below that).
@@ -34,7 +33,7 @@ export interface Env {
   [key: string]: unknown;
 }
 export type Plan = { on_topic: boolean; searches: string[] };
-export type Answer = { summary: string; picks: { id: string; why: string }[] };
+export type Answer = { picks: string[] };
 type Kind = "plan" | "answer";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -94,8 +93,7 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
   const db = env.ASK_DB!;
   const named = namedIn(question, data.names);
   const key = await sha([kind, kind === "plan" ? PLAN_VERSION : CHOOSE_VERSION, MODEL, question, data.version, ...ids].join("\n"));
-  const final = kind === "plan" ? key : await sha(["write", WRITE_VERSION, key].join("\n"));
-  const saved = await load<Plan | Answer>(db, final, now);
+  const saved = await load<Plan | Answer>(db, key, now);
   if (saved) return json({ ...saved, saved: true });
 
   const limits = readLimits(env);
@@ -112,43 +110,26 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
     const names = named.length ? `\n\nEntries with a name from the question (the player may mean them, or only the ordinary word):\n${named.map((id) => data.lines[id]).join("\n")}` : "";
     const plan = await run({ kind, system: planPrompt(data.classes), user: asked + names, maxTokens: 1500, schema: PLAN_SCHEMA, timeout: 25_000, read: readPlan });
     if ("failed" in plan) return plan.failed;
-    await save(db, final, plan.result, now);
+    await save(db, key, plan.result, now);
     return json(plan.result);
   }
 
-  let picks = await load<string[]>(db, key, now);
-  if (!picks) {
-    const names = named.length ? `\nNames in it that are entries: ${[...new Set(named.map((id) => data.lines[id].split(" (")[0]))].join(", ")}` : "";
-    const user = `${asked}${names}\n\nEntries:\n${ids.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`;
-    const chosen = await run({ kind: "choose", system: CHOOSE_PROMPT, user, maxTokens: 3000, schema: CHOOSE_SCHEMA, timeout: 25_000, read: (text) => readPicks(text, ids, data) });
-    if ("failed" in chosen) return chosen.failed;
-    picks = chosen.result;
-    await save(db, key, picks, now);
-  }
-  const others = named.filter((id) => !picks.includes(id)).map((id) => data.lines[id]);
-  const written = await run({
-    kind: "write",
-    system: WRITE_PROMPT,
-    user: `${asked}${others.length ? `\n\nGame text of what the player names:\n${others.join("\n")}` : ""}\n\nPicks:\n${picks.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`,
-    maxTokens: 3000,
-    schema: WRITE_SCHEMA,
-    timeout: 20_000,
-    read: (text) => readAnswer(text, picks),
-  });
-  // Without the words the player still gets the picks and their game text.
-  if ("failed" in written) return json({ summary: "", picks: picks.map((id) => ({ id, why: "" })) });
-  if (written.result.picks.length) await save(db, final, written.result, now);
-  return json(written.result);
+  const names = named.length ? `\nNames in it that are entries: ${[...new Set(named.map((id) => data.lines[id].split(" (")[0]))].join(", ")}` : "";
+  const user = `${asked}${names}\n\nEntries:\n${ids.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`;
+  const answer = await run({ kind, system: CHOOSE_PROMPT, user, maxTokens: 3000, schema: CHOOSE_SCHEMA, timeout: 25_000, read: (text) => readAnswer(text, ids, data) });
+  if ("failed" in answer) return answer.failed;
+  await save(db, key, answer.result, now);
+  return json(answer.result);
 }
 
 async function load<T>(db: Db, key: string, now: number): Promise<T | null> {
   const row = await db.prepare("SELECT json FROM answers WHERE key = ?1 AND expires > ?2").bind(key, now).first<{ json: string }>();
   return row && (JSON.parse(row.json) as T);
 }
-const save = (db: Db, key: string, value: unknown, now: number) => db.prepare("INSERT OR REPLACE INTO answers (key, json, expires) VALUES (?1, ?2, ?3)").bind(key, JSON.stringify(value), now + KEEP_MS).run();
+const save = (db: Db, key: string, value: Plan | Answer, now: number) => db.prepare("INSERT OR REPLACE INTO answers (key, json, expires) VALUES (?1, ?2, ?3)").bind(key, JSON.stringify(value), now + KEEP_MS).run();
 
 interface Call<T> {
-  kind: "plan" | "choose" | "write";
+  kind: Kind;
   system: string;
   user: string;
   maxTokens: number;
@@ -216,8 +197,6 @@ export function pickIds(ids: unknown, data: GameData): string[] {
   return out.sort();
 }
 
-// The AI sometimes cites an entry by its number in the list: "Pure Energy (42)". Players never see that list.
-const uncite = (s: string) => s.replace(/\s*[([]#?\d{1,3}(?:,\s*#?\d{1,3})*[)\]]/g, "").trim();
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 export function readPlan(text: string): Plan | null {
@@ -230,7 +209,7 @@ export function readPlan(text: string): Plan | null {
 const nameOf = (line: unknown) => String(line ?? "").split(" (")[0].trim().toLowerCase();
 
 /** At least one pick, or null: advice without a pick is worth another try. */
-export function readPicks(text: string, ids: string[], data: GameData): string[] | null {
+export function readAnswer(text: string, ids: string[], data: GameData): Answer | null {
   const v = parse(text) as { picks?: unknown } | null;
   if (!v || !Array.isArray(v.picks)) return null;
   const picks = new Set<string>();
@@ -240,19 +219,7 @@ export function readPicks(text: string, ids: string[], data: GameData): string[]
     const id = at && nameOf(data.lines[at]) === nameOf(p.name) ? at : ids.find((x) => nameOf(data.lines[x]) === nameOf(p?.name));
     if (id) picks.add(id);
   }
-  return picks.size ? [...picks].slice(0, MAX_PICKS) : null;
-}
-
-/** The words for the chosen picks. One the AI said nothing about is shown without words. */
-export function readAnswer(text: string, ids: string[]): Answer | null {
-  const v = parse(text) as { summary?: unknown; picks?: unknown } | null;
-  if (!v || typeof v.summary !== "string" || !v.summary.trim() || !Array.isArray(v.picks)) return null;
-  const notes = new Map((v.picks as { n?: unknown; keep?: unknown; why?: unknown }[]).map((p) => [p?.n, p]));
-  const picks = ids.flatMap((id, i) => {
-    const note = notes.get(i + 1);
-    return note?.keep === false ? [] : [{ id, why: typeof note?.why === "string" ? clip(uncite(note.why), 300) : "" }];
-  });
-  return { summary: clip(uncite(v.summary), 700), picks };
+  return picks.size ? { picks: [...picks].slice(0, MAX_PICKS) } : null;
 }
 
 function parse(text: string): unknown {

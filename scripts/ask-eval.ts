@@ -38,14 +38,10 @@ await Promise.all(
       }
       const ids = await gather(index, q, plan.body.searches, emptyFilters(), embed);
       const answer = await post("answer", { question: q, ids });
-      // A number in the answer that none of its entries (nor the question) contains was made up.
-      const seen = `${q} ${ids.map((id) => line(byId.get(id)!)).join(" ")}`;
-      const said = answer.body.summary ? `${answer.body.summary} ${answer.body.picks.map((p: { why: string }) => p.why).join(" ")}` : "";
-      const invented = [...new Set(said.match(/\d+(?:\.\d+)?/g) ?? [])].filter((n) => !seen.includes(n));
       if (!plan.body.saved && !answer.body.saved) seconds.push(plan.s + answer.s);
       results[i] = {
-        q, today, searches: plan.body.searches, candidates: ids.length, seconds: [plan.s, answer.s], invented,
-        ...(answer.body.error ? { error: answer.body.error } : { summary: answer.body.summary, picks: answer.body.picks.map((p: { id: string; why: string }) => ({ why: p.why, entry: line(byId.get(p.id)!) })) }),
+        q, today, searches: plan.body.searches, candidates: ids.length, seconds: [plan.s, answer.s],
+        ...(answer.body.error ? { error: answer.body.error } : { picks: answer.body.picks.map((id: string) => line(byId.get(id)!)) }),
       };
     }
   }),
@@ -53,5 +49,5 @@ await Promise.all(
 writeFileSync(out, JSON.stringify(results, null, 1));
 seconds.sort((a, b) => a - b);
 const at = (p: number) => seconds[Math.floor((seconds.length - 1) * p)]?.toFixed(1);
-console.log(`${results.length} questions, ${results.filter((r) => r.summary).length} answered, ${results.filter((r) => (r.plan as { on_topic?: boolean })?.on_topic === false).length} off topic, ${results.filter((r) => r.error || (r.plan as { error?: string })?.error).length} failed`);
-console.log(`seconds for AI: median ${at(0.5)}, 90% within ${at(0.9)}, slowest ${at(1)}. Answers with a number not in the entries: ${results.filter((r) => (r.invented as string[])?.length).length}`);
+console.log(`${results.length} questions, ${results.filter((r) => r.picks).length} answered, ${results.filter((r) => (r.plan as { on_topic?: boolean })?.on_topic === false).length} off topic, ${results.filter((r) => r.error || (r.plan as { error?: string })?.error).length} failed`);
+console.log(`seconds for AI: median ${at(0.5)}, 90% within ${at(0.9)}, slowest ${at(1)}`);

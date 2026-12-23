@@ -4,9 +4,14 @@ pages_build_output_dir = "./dist"
 
 # "Ask the Wizard" (server/ask.ts). ANTHROPIC_API_KEY is a secret set in the Cloudflare dashboard, per environment.
 
-# synergywizard.com: off. It also has no database and no key yet. To launch: docs/ask-launch.md.
+# synergywizard.com. How to turn it off: docs/ask-launch.md.
+[[env.production.d1_databases]]
+binding = "ASK_DB"
+database_name = "synergywizard-ask"
+database_id = "c71bb3b4-24b0-460e-b711-4dbe6daae097"
+
 [env.production.vars]
-ASK_ON = "0"            # "0" turns the AI off
+ASK_ON = "1"            # "0" turns the AI off
 ASK_DAY_USD = "0.50"    # most the whole site can spend in a day
 ASK_MONTH_USD = "5"     # and in a month
 ASK_VISITOR_DAY = "20"  # per visitor: one new question counts as two (plan and answer), repeats are free

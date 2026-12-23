@@ -23,15 +23,13 @@ const CHANGE_STYLE = { new: { label: "NEW", bg: "#39ff14" }, changed: { label: "
 interface CardProps {
   entity: Entity;
   since?: string;
-  /** The Wizard's reason for picking this entry. */
-  why?: string;
   saved?: boolean;
   onToggleSave?: () => void;
   /** Daily Boss is open and this is a skill: what it does in today's fight, and the add button. */
   boss?: { notes: { text: string; good: boolean }[]; picked: boolean; full: boolean; onToggle: () => void };
 }
 
-export function ResultCard({ entity, since, why, saved, onToggleSave, boss }: CardProps): React.ReactElement {
+export function ResultCard({ entity, since, saved, onToggleSave, boss }: CardProps): React.ReactElement {
   const [open, setOpen] = useState(false);
   const kind = KIND_STYLE[entity.kind];
   const hiddenStats = entity.stats.length - PREVIEW_STATS;
@@ -122,7 +120,6 @@ export function ResultCard({ entity, since, why, saved, onToggleSave, boss }: Ca
         ))}
         <span className="hidden sm:block sm:ml-auto">{links}</span>
       </header>
-      {why && <p className="mt-1.5 mb-0 text-[14px] leading-[1.5] font-bold text-ink">{why}</p>}
       {boss && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <button type="button" className="ext-btn boss-add" aria-pressed={boss.picked} disabled={!boss.picked && boss.full} onClick={boss.onToggle}>
