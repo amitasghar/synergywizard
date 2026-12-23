@@ -26,7 +26,7 @@ const results: Record<string, unknown>[] = [];
 const seconds: number[] = [];
 const next = questions.map((q, i) => [i, q] as const);
 await Promise.all(
-  Array.from({ length: 4 }, async () => {
+  Array.from({ length: 8 }, async () => {
     for (let job = next.shift(); job; job = next.shift()) {
       const [i, q] = job;
       const text = rankText(index, q);
