@@ -20,12 +20,13 @@ function memoryDb(): Db & { all: (sql: string) => Record<string, unknown>[] } {
   return { prepare, batch: async (s) => { for (const x of s) await x.run(); }, all: (sql) => db.prepare(sql).all() as Record<string, unknown>[] };
 }
 
-const data: GameData = { version: "1", classes: "Duelist (Knight)", lines: { a: "Alpha", b: "Beta", c: "Gamma" } };
+const data: GameData = { version: "1", classes: "Duelist (Knight)", names: [["beta", "b"]], lines: { a: "Alpha", b: "Beta", c: "Gamma" } };
 const NOW = Date.UTC(2026, 11, 22, 12);
 
 let server: Server;
 let base = "";
 let calls = 0;
+let sent = "";
 let reply: () => { status: number; body: unknown };
 const message = (out: unknown, stop = "end_turn") => ({
   status: 200,
@@ -36,7 +37,8 @@ const COST = 1000 * 100 + 200 * 500;
 
 beforeAll(async () => {
   server = createServer((req, res) => {
-    req.resume().on("end", () => {
+    sent = "";
+    req.on("data", (d) => (sent += d)).on("end", () => {
       calls++;
       const r = reply();
       res.writeHead(r.status, { "content-type": "application/json" }).end(JSON.stringify(r.body));
@@ -140,15 +142,21 @@ describe("requests", () => {
     expect((await post("answer", { question: "best bleed", ids: ["nope", "__proto__", 4] })).status).toBe(400);
     expect(calls).toBe(0);
   });
+  it("shows the AI what the player names", async () => {
+    await post("plan", { question: "what goes with beta" });
+    expect(sent).toMatch(/Entries with a name from the question[^"]*Beta/);
+    await post("plan", { question: "alphabeta soup" });
+    expect(sent).not.toContain("Entries with a name");
+  });
   it("answers with real entries only", async () => {
-    reply = () => message({ summary: "Take Beta.", picks: [{ n: 2, why: "fits" }, { n: 2, why: "again" }, { n: 9, why: "made up" }] });
+    reply = () => message({ summary: "Take Beta.", picks: [{ n: 2, name: "Beta", why: "fits" }, { n: 2, name: "Beta", why: "again" }, { n: 1, name: "gamma (notable)", why: "wrong number" }, { n: 9, name: "Delta", why: "made up" }] });
     const res = await post("answer", { question: "best bleed", ids: ["c", "b", "a", "zzz"] });
-    expect(await res.json()).toEqual({ summary: "Take Beta.", picks: [{ id: "b", why: "fits" }] });
+    expect(await res.json()).toEqual({ summary: "Take Beta.", picks: [{ id: "b", why: "fits" }, { id: "c", why: "wrong number" }] });
   });
   it("doesn't let odd entries change the answer others get", async () => {
     reply = () => message({ summary: "Poor.", picks: [] });
     await post("answer", { question: "best bleed", ids: ["c"] });
-    reply = () => message({ summary: "Good.", picks: [{ n: 1, why: "fits" }] });
+    reply = () => message({ summary: "Good.", picks: [{ n: 1, name: "Alpha", why: "fits" }] });
     expect(await (await post("answer", { question: "best bleed", ids: ["b", "a"] })).json()).toMatchObject({ summary: "Good." });
     expect(await (await post("answer", { question: "best bleed", ids: ["a", "b"] })).json()).toMatchObject({ summary: "Good.", saved: true });
   });
@@ -156,7 +164,8 @@ describe("requests", () => {
     expect(readPlan("not json")).toBeNull();
     expect(readPlan('{"on_topic":false,"searches":["x"]}')).toEqual({ on_topic: false, searches: [] });
     expect(readPlan(JSON.stringify({ on_topic: true, searches: Array(20).fill("x") }))!.searches).toHaveLength(6);
-    expect(readAnswer('{"summary":" ","picks":[]}', [])).toBeNull();
+    expect(readAnswer('{"summary":" ","picks":[]}', [], data)).toBeNull();
+    expect(readAnswer(JSON.stringify({ summary: "Take Alpha (12) and Beta [3], for (20-30)% more.", picks: [] }), [], data)!.summary).toBe("Take Alpha and Beta, for (20-30)% more.");
     expect(normalise("What’s\u0000 best?!")).toBe("what’s best");
     expect(pickIds(["b", "a", "b"], data)).toEqual(["a", "b"]);
   });

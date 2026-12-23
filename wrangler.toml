@@ -21,6 +21,6 @@ database_id = "69d78cc6-4bb6-45bf-b064-919773518769"
 ASK_ON = "1"
 ASK_DAY_USD = "0.50"
 ASK_MONTH_USD = "5"
-# While testing: 50 test questions are 100 calls from one address. synergywizard.com has 20 and 6 above.
-ASK_VISITOR_DAY = "200"
-ASK_VISITOR_MINUTE = "60"
+# While testing: every run of the 50 test questions is 100 calls from one address. synergywizard.com has 20 and 6 above.
+ASK_VISITOR_DAY = "600"
+ASK_VISITOR_MINUTE = "100"

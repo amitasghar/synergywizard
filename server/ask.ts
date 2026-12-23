@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { namedIn, type Names } from "../src/ask/names.ts";
 import { cleanUp, countVisit, readLimits, reserve, settle, type Db } from "./limits.ts";
-import { ANSWER_PROMPT, ANSWER_SCHEMA, MAX_PICKS, MAX_SEARCHES, PLAN_SCHEMA, planPrompt, PROMPT_VERSION } from "./prompts.ts";
+import { ANSWER_EFFORT, ANSWER_PROMPT, ANSWER_SCHEMA, MAX_PICKS, MAX_SEARCHES, PLAN_SCHEMA, planPrompt, PROMPT_VERSION } from "./prompts.ts";
 
 // "Ask the Wizard": the AI plans searches (plan), the visitor's browser runs them, the AI answers from what they
 // found (answer). The page only sends entry ids; the text the AI reads comes from this build's own game data.
@@ -17,6 +18,7 @@ const KEEP_MS = 30 * 86_400_000;
 export interface GameData {
   version: string;
   classes: string;
+  names: Names;
   /** Entry id -> the line of text the AI reads. */
   lines: Record<string, string>;
 }
@@ -88,7 +90,8 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
   const ids = kind === "answer" ? pickIds(body.ids, data) : [];
   if (kind === "answer" && !ids.length) return fail(400, "ids");
   const db = env.ASK_DB!;
-  const key = await sha([kind, PROMPT_VERSION, MODEL, question, ...(kind === "answer" ? [data.version, ...ids] : [])].join("\n"));
+  const named = namedIn(question, data.names);
+  const key = await sha([kind, PROMPT_VERSION, MODEL, question, data.version, ...ids].join("\n"));
   const saved = await db.prepare("SELECT json FROM answers WHERE key = ?1 AND expires > ?2").bind(key, now).first<{ json: string }>();
   if (saved) return json({ ...JSON.parse(saved.json), saved: true });
 
@@ -100,7 +103,10 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
   if (visit !== "ok") return fail(429, visit === "minute" ? "slow_down" : "visitor_day");
 
   const system = kind === "plan" ? planPrompt(data.classes) : ANSWER_PROMPT;
-  const user = kind === "plan" ? `Player's question: ${question}` : `Player's question: ${question}\n\nEntries:\n${ids.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`;
+  const asked = `Player's question: ${question}`;
+  const user = kind === "plan"
+    ? asked + (named.length ? `\n\nEntries with a name from the question (the player may mean them, or only the ordinary word):\n${named.map((id) => data.lines[id]).join("\n")}` : "")
+    : `${asked}${named.length ? `\nNames in it that are entries: ${[...new Set(named.map((id) => data.lines[id].split(" (")[0]))].join(", ")}` : ""}\n\nEntries:\n${ids.map((id, i) => `${i + 1}. ${data.lines[id]}`).join("\n")}`;
   const maxTokens = kind === "plan" ? 1500 : 4000;
   // Two characters a token is well above what English takes, so the real cost always fits in what is set aside.
   const reserved = Math.ceil((system.length + user.length) / 2 + 500) * IN + maxTokens * OUT;
@@ -120,14 +126,14 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
       max_tokens: maxTokens,
       system,
       messages: [{ role: "user", content: user }],
-      output_config: { effort: kind === "plan" ? "low" : "medium", format: { type: "json_schema", schema: kind === "plan" ? PLAN_SCHEMA : ANSWER_SCHEMA } },
+      output_config: { effort: kind === "plan" ? "low" : ANSWER_EFFORT, format: { type: "json_schema", schema: kind === "plan" ? PLAN_SCHEMA : ANSWER_SCHEMA } },
     });
     usage = reply.usage;
     cost = usage.input_tokens * IN + usage.output_tokens * OUT;
     outcome = reply.stop_reason ?? "none";
     if (reply.stop_reason === "end_turn") {
       const text = reply.content.map((b) => (b.type === "text" ? b.text : "")).join("");
-      result = kind === "plan" ? readPlan(text) : readAnswer(text, ids);
+      result = kind === "plan" ? readPlan(text) : readAnswer(text, ids, data);
       if (!result) outcome = "bad_json";
     }
   } catch (err) {
@@ -144,7 +150,8 @@ async function ask(kind: Kind, request: Request, env: Env, data: GameData, now: 
     .bind(now, kind, usage?.input_tokens ?? 0, usage?.output_tokens ?? 0, cost, Date.now() - started, outcome)
     .run();
   if (!result) return fail(outcome === "refusal" ? 422 : 502, outcome === "refusal" ? "refused" : "down");
-  await db.prepare("INSERT OR REPLACE INTO answers (key, json, expires) VALUES (?1, ?2, ?3)").bind(key, JSON.stringify(result), now + KEEP_MS).run();
+  // Advice without a single pick is worth another try next time.
+  if (!("picks" in result) || result.picks.length) await db.prepare("INSERT OR REPLACE INTO answers (key, json, expires) VALUES (?1, ?2, ?3)").bind(key, JSON.stringify(result), now + KEEP_MS).run();
   if (Math.random() < 0.02) await cleanUp(db, now);
   return json(result);
 }
@@ -163,6 +170,8 @@ export function pickIds(ids: unknown, data: GameData): string[] {
   return out.sort();
 }
 
+// The AI sometimes cites an entry by its number in the list: "Pure Energy (42)". Players never see that list.
+const uncite = (s: string) => s.replace(/\s*[([]#?\d{1,3}(?:,\s*#?\d{1,3})*[)\]]/g, "").trim();
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 export function readPlan(text: string): Plan | null {
@@ -172,18 +181,22 @@ export function readPlan(text: string): Plan | null {
   return v.on_topic && searches.length ? { on_topic: true, searches } : { on_topic: false, searches: [] };
 }
 
-export function readAnswer(text: string, ids: string[]): Answer | null {
+const nameOf = (line: unknown) => String(line ?? "").split(" (")[0].trim().toLowerCase();
+
+export function readAnswer(text: string, ids: string[], data: GameData): Answer | null {
   const v = parse(text) as { summary?: unknown; picks?: unknown } | null;
   if (!v || typeof v.summary !== "string" || !v.summary.trim() || !Array.isArray(v.picks)) return null;
   const seen = new Set<string>();
   const picks: Answer["picks"] = [];
-  for (const p of v.picks as { n?: unknown; why?: unknown }[]) {
-    const id = typeof p?.n === "number" ? ids[p.n - 1] : undefined;
+  for (const p of v.picks as { n?: unknown; name?: unknown; why?: unknown }[]) {
+    // Number and name must agree. When the number is off by a line, the name decides.
+    const at = typeof p?.n === "number" ? ids[p.n - 1] : undefined;
+    const id = at && nameOf(data.lines[at]) === nameOf(p.name) ? at : ids.find((x) => nameOf(data.lines[x]) === nameOf(p?.name));
     if (!id || seen.has(id) || typeof p.why !== "string") continue;
     seen.add(id);
-    picks.push({ id, why: clip(p.why.trim(), 300) });
+    picks.push({ id, why: clip(uncite(p.why), 300) });
   }
-  return { summary: clip(v.summary.trim(), 700), picks: picks.slice(0, MAX_PICKS) };
+  return { summary: clip(uncite(v.summary), 700), picks: picks.slice(0, MAX_PICKS) };
 }
 
 function parse(text: string): unknown {
